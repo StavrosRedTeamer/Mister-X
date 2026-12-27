@@ -82,6 +82,8 @@ The addressing rules are checked against vectors from the original code, or from
 - The size (norm) of a row does not say how important it is.
 - It cannot list the contents of the table: addresses go from words to rows, not back.
 - Probabilities depend on the quantization and on which layers run on the GPU. Compare numbers of the same run only.
+- **Copying rows between real countries did not move the fact** (0 pairs out of 10, [results](docs/results.md#moving-rows-does-not-move-the-fact)).
+  That is not a general rule: qwen4-ple-knowledge-injection (see Credits) reports that copying the rows inside a real name onto an invented one works.
 - Version 0.1 does not edit facts. That comes later, and only together with a measure of the damage.
 
 `off` works on Linux and macOS (tested on Linux only) and on text only, up to 32 tokens. If Mister-X is killed with `kill -9`, llama-server may stay open: close it yourself.
@@ -90,6 +92,7 @@ The addressing rules are checked against vectors from the original code, or from
 
 The idea of the table is DeepSeek's [Engram](https://github.com/deepseek-ai/Engram) ([paper](https://arxiv.org/abs/2601.07372)). Tools that write into these tables, each for one model:
 [ENGRAFT](https://github.com/fulvian/engraft-ngram), [ngram-knowledge-injector](https://github.com/ortegaalfredo/ngram-knowledge-injector) (its test vectors are used here),
-[EngramEdit](https://github.com/ModalityDance/EngramEdit). Turning rows off relies on the `--ple` option of llama.cpp.
+[EngramEdit](https://github.com/ModalityDance/EngramEdit),
+[qwen4-ple-knowledge-injection](https://github.com/davidmartin2077/qwen4-ple-knowledge-injection) (new facts in Qwen4-35B-A3B). Turning rows off relies on the `--ple` option of llama.cpp.
 
 MIT license. Models are not included and have their own licenses.

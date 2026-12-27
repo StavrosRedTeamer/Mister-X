@@ -112,4 +112,6 @@ This check was added after seeing other results, not planned before.
 
 Ten pairs, with the pass mark (6 out of 10) written down before running: the rows that contain the subject (40 to 120 rows) got the contents of the rows of another
 subject, for example Japan over France. The other subject's answer came first in **0 pairs out of 10**, and the right answer stayed first in 10 out of 10.
-So existing rows do not carry the fact with them. This says nothing about writing newly computed values.
+So here, between real subjects the model already knows, existing rows did not carry the fact with them. It is not a general rule:
+[qwen4-ple-knowledge-injection](https://github.com/davidmartin2077/qwen4-ple-knowledge-injection) reports that copying the rows inside a real name onto an
+invented name of the same length does work (6 pairs, not repeated by us). And this says nothing about writing newly computed values.
