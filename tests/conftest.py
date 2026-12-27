@@ -50,6 +50,18 @@ def tiny_gguf(tmp_path):
 
 
 @pytest.fixture
+def gguf_padded_shape(tmp_path):
+    """Like llama-gguf-split --merge, which writes every shape with 4 dimensions."""
+    path = tmp_path / "padded.gguf"
+    w = gguf.GGUFWriter(str(path), "qwen4exp")
+    _add_ple(w)
+    data = np.arange(N_ROWS * 8, dtype=np.float32).reshape(N_ROWS, 8)
+    w.add_tensor("per_layer_token_embd.weight", data[None, None])
+    _finish(w, path)
+    return SimpleNamespace(path=str(path), data=data)
+
+
+@pytest.fixture
 def gguf_without_table(tmp_path):
     path = tmp_path / "no_table.gguf"
     w = gguf.GGUFWriter(str(path), "llama")

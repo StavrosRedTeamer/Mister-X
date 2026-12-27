@@ -191,6 +191,8 @@ def _parse_header(f) -> Header:
         if n_dims > 8:
             raise TableError(f"corrupt GGUF header: tensor '{name}' has {n_dims} dimensions; the file is damaged")
         dims = tuple(r.unpack("<Q") for _ in range(n_dims))
+        while len(dims) > 2 and dims[-1] == 1:  # llama-gguf-split --merge pads every shape to 4 dimensions
+            dims = dims[:-1]
         raw_type = r.unpack("<I")
         offset = r.unpack("<Q")
         raw_tensors.append((name, dims, raw_type, offset))

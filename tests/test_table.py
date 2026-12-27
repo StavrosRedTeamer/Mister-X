@@ -157,3 +157,9 @@ def test_random_damage_gives_a_clear_error(tiny_gguf):
             open_table(tiny_gguf.path).rows([1, 2, 1024, 3])
         except TableError:
             pass
+
+
+def test_table_shape_padded_with_ones(gguf_padded_shape):
+    t = open_table(gguf_padded_shape.path)
+    assert (t.row_dim, t.n_rows) == (8, len(gguf_padded_shape.data))
+    assert np.array_equal(t.values([0, 5]), gguf_padded_shape.data[[0, 5]])
