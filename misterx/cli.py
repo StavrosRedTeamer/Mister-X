@@ -8,6 +8,7 @@ import sys
 from functools import partial
 from itertools import groupby
 
+from . import edit
 from .ablate import Runner, TurnOff, make_copy, recover
 from .lookup import inspect_text, load_tokenizer
 from .remote import open_remote, remote_tokenizer
@@ -111,11 +112,44 @@ def _print_off(off: dict, tokens: list[dict]) -> None:
         print(f"{token['text']!r}: {mark}{result['p']:.5f}")
 
 
+def _ensure_copy(source, copy: str) -> None:
+    if not os.path.exists(copy):
+        print(f"misterx: creating the working copy {copy} ({source.size_bytes / 1e9:.2f} GB)", file=sys.stderr, flush=True)
+        make_copy(source, copy)
+
+
+def _edit(args, server_options: list[str]) -> None:
+    if args.action == "list":
+        edit.print_list(args.copy)
+        return
+    if args.model.startswith("hf:"):
+        raise ValueError("edits need the whole model on this computer: pass a local GGUF file")
+    if args.action == "check":
+        _exit_cleanly_when_stopped()
+        source, tok = _open_with_tokenizer(args)
+        change = edit.load(args.edit_file, source)
+        questions = edit.load_questions(args.questions, tok)  # before the model loads, which can take minutes
+        _ensure_copy(source, args.copy)
+        edit.print_report(change, edit.check(source, change, questions, Runner(args.server, args.model, args.copy, server_options)))
+        return
+    source = _open(args.model)
+    if args.action == "save":
+        change = edit.save(source, args.rows, args.edit_file, args.name)
+        print(f"saved the edit {change.name!r} ({len(change.ids)} rows) to {args.edit_file}")
+        return
+    change = edit.load(args.edit_file, source)
+    if args.action == "on":
+        _ensure_copy(source, args.copy)
+        done = edit.switch_on(source, change, args.copy)
+        print(f"the edit {change.name!r} is {'on' if done else 'already on'} ({len(change.ids)} rows)")
+    else:
+        done = edit.switch_off(source, change, args.copy)
+        print(f"the edit {change.name!r} is {'off now' if done else 'not on: nothing to undo'}")
+
+
 def _turn_off(source, tok, args, server_options: list[str]) -> TurnOff:
     """Check or create the working copy, then return the function that turns rows off."""
-    if not os.path.exists(args.copy):
-        print(f"misterx: creating the working copy {args.copy} ({source.size_bytes / 1e9:.2f} GB)", file=sys.stderr, flush=True)
-        make_copy(source, args.copy)
+    _ensure_copy(source, args.copy)
     restored = recover(source, args.copy)
     if restored:
         print(f"misterx: put back {restored} rows left off by an interrupted run", file=sys.stderr, flush=True)
@@ -147,13 +181,36 @@ def _parser() -> argparse.ArgumentParser:
         p.add_argument("--server", metavar="PATH", required=p is off, help="llama-server program, b12233 or newer")
     ui.add_argument("--port", type=int, default=0, help="default: a free port")
     ui.add_argument("--no-browser", action="store_true", help="only print the address")
+
+    actions = sub.add_parser("edit", help="keep, switch on and off, and judge an edit of some rows").add_subparsers(dest="action", required=True)
+
+    def action(name: str, help: str) -> argparse.ArgumentParser:
+        p = actions.add_parser(name, help=help)
+        if name == "save":
+            p.add_argument("rows", metavar="ROWS.npz", help="arrays ids, data (new rows) and original (the model's rows)")
+        if name != "list":
+            p.add_argument("edit_file", metavar="EDIT_FILE")
+            p.add_argument("model", help="GGUF file of the model")
+        if name != "save":
+            p.add_argument("--copy", metavar="FILE", required=True, help="working copy of the table")
+        return p
+
+    action("save", "check new rows against the model and write an edit file").add_argument("--name", required=True, help="name of the edit")
+    action("on", "write the edit into the working copy, created if missing")
+    action("undo", "put the model's rows back")
+    action("list", "show the edits that are on")
+    p = action("check", "ask questions with the edit off and on, then leave the copy as it was")
+    p.epilog = more
+    p.add_argument("--tokenizer", metavar="FILE", help="tokenizer.json of the model")
+    p.add_argument("--server", metavar="PATH", required=True, help="llama-server program, b12233 or newer")
+    p.add_argument("--questions", metavar="FILE", required=True, help='JSON: {"new": [{"text", "answer"}], "keep": [...]}')
     return parser
 
 
 def main(argv: list[str] | None = None) -> int:
     raw = list(sys.argv[1:] if argv is None else argv)
     server_options: list[str] = []
-    if raw[:1] in (["off"], ["ui"]) and "--" in raw:
+    if (raw[:1] in (["off"], ["ui"]) or raw[:2] == ["edit", "check"]) and "--" in raw:
         cut = raw.index("--")
         raw, server_options = raw[:cut], raw[cut + 1 :]
     parser = _parser()
@@ -185,6 +242,8 @@ def main(argv: list[str] | None = None) -> int:
                 print(json.dumps({"model": _model_info(source), "tokens": tokens, "off": off}, indent=1, ensure_ascii=False))
             else:
                 _print_off(off, tokens)
+        elif args.command == "edit":
+            _edit(args, server_options)
         elif args.command == "ui":
             if not 0 <= args.port <= 65535:
                 raise ValueError(f"--port {args.port} is not between 0 and 65535")

@@ -94,12 +94,42 @@ def make_copy(source, out) -> None:
             _stream_copy(src, src_off, f, source.size_bytes)
             f.flush()
             os.fsync(f.fileno())
+        with contextlib.suppress(FileNotFoundError):
+            os.unlink(_edits_path(out))  # left by a removed copy: the new one has no edits on
         os.replace(part, out)
         _fsync_dir(out)
     except BaseException:
         with contextlib.suppress(OSError):
             os.unlink(part)
         raise
+
+
+def _edits_path(copy) -> str:
+    return os.path.realpath(copy) + ".edits.json"
+
+
+def read_edits(copy) -> list[dict]:
+    """The edits switched on in this copy, as `misterx edit` recorded them."""
+    path = _edits_path(copy)
+    try:
+        with open(path, "rb") as f:
+            records = json.loads(f.read())
+        if type(records) is not list:
+            raise ValueError
+        for r in records:
+            if type(r["name"]) is not str or not r["name"].isprintable() or type(r["key"]) is not str:
+                raise ValueError
+            if type(r["ids"]) is not list or any(type(i) is not int or i < 0 for i in r["ids"]):
+                raise ValueError
+    except FileNotFoundError:
+        return []
+    except (ValueError, TypeError, KeyError, RecursionError):
+        raise AblateError(f"the list of edits {path} is damaged: remove it and the working copy, then switch the edits on again") from None
+    return records
+
+
+def _edit_rows(records) -> list[int]:
+    return [i for r in records for i in r["ids"]]
 
 
 def read_copy(copy) -> np.ndarray:
@@ -118,6 +148,7 @@ class _Copy:
         self.source, self.path, self.fd = source, path, f.fileno()
         self.journal = os.path.realpath(path) + ".off.json"  # the same whatever name the copy is opened with
         self.size = source._bytes_per_row
+        self.allow_edits = False  # only `misterx edit` works on a copy with edits on
         with open(os.dup(self.fd), "rb") as g:
             header = _parse_header(g)
         if [t.name for t in header.tensors] != [TABLE_TENSOR]:
@@ -128,14 +159,15 @@ class _Copy:
         if not same or t.abs_offset + source.size_bytes != header.size:
             raise AblateError(f"{path} does not match the model table (same type, shape and size are required)")
 
-    def _differ(self, ids) -> int:
-        """How many of these rows differ from the model."""
-        want = self.source.raw(ids)
+    def _differ(self, ids, want=None) -> int:
+        """How many of these rows differ from `want`, by default the model."""
+        want = self.source.raw(ids) if want is None else want
         return sum(os.pread(self.fd, self.size, self.offset + int(i) * self.size) != w.tobytes() for i, w in zip(ids, want))
 
-    def check(self, ids) -> None:
+    def check(self, ids, skip=()) -> None:
         """Refuse a copy of another table, or one that still has some of these rows off."""
-        if self._differ(np.union1d(_sample(self.source), np.asarray(ids, dtype=np.int64))):
+        sample = np.setdiff1d(_sample(self.source), [*skip, *_edit_rows(self.edits())])
+        if self._differ(np.union1d(sample, np.asarray(ids, dtype=np.int64))):
             raise AblateError(f"{self.path} does not match the original table: remove it and let misterx create it again")
 
     def write(self, ids, data) -> None:
@@ -143,13 +175,39 @@ class _Copy:
             os.pwrite(self.fd, row.tobytes(), self.offset + int(i) * self.size)
         os.fsync(self.fd)
 
-    @contextlib.contextmanager
-    def replaced(self, ids: list[int], with_ids: list[int] | None = None):
-        new = np.zeros((len(ids), self.size), np.uint8) if with_ids is None else self.source.raw(with_ids)
+    def edits(self) -> list[dict]:
+        records = read_edits(self.path)
+        if any(i >= self.source.n_rows for i in _edit_rows(records)):
+            raise AblateError(f"the list of edits {_edits_path(self.path)} is for another table: use the model they were made for")
+        return records
+
+    def set_edits(self, records: list[dict]) -> None:
+        path = _edits_path(self.path)
+        if records:
+            with contextlib.suppress(FileNotFoundError):
+                os.unlink(path + ".tmp")
+            with open(path + ".tmp", "xb") as f:
+                f.write(json.dumps(records).encode())
+                f.flush()
+                os.fsync(f.fileno())
+            os.replace(path + ".tmp", path)
+        else:
+            with contextlib.suppress(FileNotFoundError):
+                os.unlink(path)
+        _fsync_dir(path)
+
+    def write_journal(self, ids) -> None:
+        """Say which rows are about to change: after an interruption, `recover` puts the model's rows back."""
         with open(self.journal, "wb", buffering=0) as f:
             f.write(json.dumps([int(i) for i in ids]).encode())
             os.fsync(f.fileno())
         _fsync_dir(self.journal)
+
+    @contextlib.contextmanager
+    def replaced(self, ids: list[int], with_ids: list[int] | None = None, new: np.ndarray | None = None):
+        if new is None:
+            new = np.zeros((len(ids), self.size), np.uint8) if with_ids is None else self.source.raw(with_ids)
+        self.write_journal(ids)
         try:
             self.write(ids, new)
             yield
@@ -162,7 +220,14 @@ class _Copy:
         _fsync_dir(self.journal)
 
     def recover(self) -> int:
-        """Put back the rows an interrupted run left off."""
+        """Put back the rows an interrupted run left off. An edit among those rows ends up off."""
+        restored = self._recover()
+        if not self.allow_edits and self.edits():
+            names = ", ".join(repr(r["name"]) for r in self.edits())
+            raise AblateError(f"{self.path} has edits on ({names}): switch them off with `misterx edit undo`, or use another copy")
+        return restored
+
+    def _recover(self) -> int:
         try:
             with open(self.journal, "rb") as f:
                 ids = json.loads(f.read())
@@ -172,7 +237,8 @@ class _Copy:
             return 0
         except ValueError:
             ids = None
-        sample = np.setdiff1d(_sample(self.source), ids or [])
+        records = self.edits()
+        sample = np.setdiff1d(_sample(self.source), (ids or []) + _edit_rows(records))
         # without a readable journal some sampled rows may be off, but most must still match
         if self._differ(sample) > (len(sample) // 2 if ids is None else 0):
             raise AblateError(
@@ -181,21 +247,27 @@ class _Copy:
             )
         if ids is None:
             print(f"misterx: {self.journal} is damaged: restoring the whole copy", file=sys.stderr, flush=True)
-            restored = self._restore_all()
+            # the journal is complete before any row changes, so the edits on are whole: keep them
+            restored = self._restore_all(_edit_rows(records))
         else:
             self.write(ids, self.source.raw(ids))
             restored = len(ids)
+            hit = [r for r in records if set(r["ids"]) & set(ids)]
+            if hit:
+                self.set_edits([r for r in records if r not in hit])
+                for r in hit:
+                    print(f"misterx: the edit {r['name']!r} was interrupted: it is off now", file=sys.stderr, flush=True)
         self._drop_journal()
         return restored
 
-    def _restore_all(self) -> int:
+    def _restore_all(self, keep=()) -> int:
         restored = 0
         step = max(1, BLOCK // self.size)
         for start in range(0, self.source.n_rows, step):
             ids = np.arange(start, min(start + step, self.source.n_rows))
             want = self.source.raw(ids)
             have = os.pread(self.fd, want.nbytes, self.offset + start * self.size)
-            off = (want != np.frombuffer(have, np.uint8).reshape(want.shape)).any(axis=1)
+            off = (want != np.frombuffer(have, np.uint8).reshape(want.shape)).any(axis=1) & ~np.isin(ids, keep)
             if off.any():
                 self.write(ids[off], want[off])
                 restored += int(off.sum())
