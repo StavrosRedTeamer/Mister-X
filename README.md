@@ -1,5 +1,7 @@
 # Mister-X
 
+<p align="center"><img src="docs/img/mister-x.jpg" width="420" alt="A detective in a hat looks at a table through a magnifying glass"></p>
+
 **Mess with an LLM's memory.**
 
 Some recent language models keep part of their memory in one huge table, read according to the last 2-4 tokens.
