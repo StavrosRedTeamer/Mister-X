@@ -1,0 +1,1081 @@
+{
+ "model": {
+  "name": "Qwen4-35B-A3B",
+  "family": "qwen4exp",
+  "n_rows": 160003584,
+  "row_dim": 128,
+  "qtype": "IQ4_NL",
+  "remote": false,
+  "can_turn_off": true
+ },
+ "tokens": [
+  {
+   "text": "The",
+   "id": 760,
+   "reads": [
+    {
+     "layer": 1,
+     "ngram": 2,
+     "head": 0,
+     "tokens": [
+      "The"
+     ],
+     "row": 5400450,
+     "norm": 5.1146
+    },
+    {
+     "layer": 1,
+     "ngram": 2,
+     "head": 1,
+     "tokens": [
+      "The"
+     ],
+     "row": 11138969,
+     "norm": 4.7311
+    },
+    {
+     "layer": 1,
+     "ngram": 2,
+     "head": 2,
+     "tokens": [
+      "The"
+     ],
+     "row": 20352362,
+     "norm": 4.2983
+    },
+    {
+     "layer": 1,
+     "ngram": 2,
+     "head": 3,
+     "tokens": [
+      "The"
+     ],
+     "row": 32606316,
+     "norm": 4.873
+    },
+    {
+     "layer": 1,
+     "ngram": 2,
+     "head": 4,
+     "tokens": [
+      "The"
+     ],
+     "row": 47297707,
+     "norm": 4.3358
+    },
+    {
+     "layer": 1,
+     "ngram": 2,
+     "head": 5,
+     "tokens": [
+      "The"
+     ],
+     "row": 55376920,
+     "norm": 3.9263
+    },
+    {
+     "layer": 1,
+     "ngram": 2,
+     "head": 6,
+     "tokens": [
+      "The"
+     ],
+     "row": 60532479,
+     "norm": 3.9661
+    },
+    {
+     "layer": 1,
+     "ngram": 2,
+     "head": 7,
+     "tokens": [
+      "The"
+     ],
+     "row": 79412883,
+     "norm": 4.4848
+    },
+    {
+     "layer": 1,
+     "ngram": 3,
+     "head": 0,
+     "tokens": [
+      "The"
+     ],
+     "row": 80078243,
+     "norm": 2.9086
+    },
+    {
+     "layer": 1,
+     "ngram": 3,
+     "head": 1,
+     "tokens": [
+      "The"
+     ],
+     "row": 92417250,
+     "norm": 3.2232
+    },
+    {
+     "layer": 1,
+     "ngram": 3,
+     "head": 2,
+     "tokens": [
+      "The"
+     ],
+     "row": 108927314,
+     "norm": 3.0836
+    },
+    {
+     "layer": 1,
+     "ngram": 3,
+     "head": 3,
+     "tokens": [
+      "The"
+     ],
+     "row": 110928384,
+     "norm": 2.9786
+    },
+    {
+     "layer": 1,
+     "ngram": 3,
+     "head": 4,
+     "tokens": [
+      "The"
+     ],
+     "row": 124576503,
+     "norm": 3.6321
+    },
+    {
+     "layer": 1,
+     "ngram": 3,
+     "head": 5,
+     "tokens": [
+      "The"
+     ],
+     "row": 136425375,
+     "norm": 3.408
+    },
+    {
+     "layer": 1,
+     "ngram": 3,
+     "head": 6,
+     "tokens": [
+      "The"
+     ],
+     "row": 142097157,
+     "norm": 3.2797
+    },
+    {
+     "layer": 1,
+     "ngram": 3,
+     "head": 7,
+     "tokens": [
+      "The"
+     ],
+     "row": 153104212,
+     "norm": 3.3167
+    }
+   ]
+  },
+  {
+   "text": " capital",
+   "id": 6511,
+   "reads": [
+    {
+     "layer": 1,
+     "ngram": 2,
+     "head": 0,
+     "tokens": [
+      "The",
+      " capital"
+     ],
+     "row": 7697438,
+     "norm": 2.6805
+    },
+    {
+     "layer": 1,
+     "ngram": 2,
+     "head": 1,
+     "tokens": [
+      "The",
+      " capital"
+     ],
+     "row": 14119605,
+     "norm": 2.9053
+    },
+    {
+     "layer": 1,
+     "ngram": 2,
+     "head": 2,
+     "tokens": [
+      "The",
+      " capital"
+     ],
+     "row": 27696167,
+     "norm": 2.671
+    },
+    {
+     "layer": 1,
+     "ngram": 2,
+     "head": 3,
+     "tokens": [
+      "The",
+      " capital"
+     ],
+     "row": 34006399,
+     "norm": 2.682
+    },
+    {
+     "layer": 1,
+     "ngram": 2,
+     "head": 4,
+     "tokens": [
+      "The",
+      " capital"
+     ],
+     "row": 41283357,
+     "norm": 2.8062
+    },
+    {
+     "layer": 1,
+     "ngram": 2,
+     "head": 5,
+     "tokens": [
+      "The",
+      " capital"
+     ],
+     "row": 54373976,
+     "norm": 2.996
+    },
+    {
+     "layer": 1,
+     "ngram": 2,
+     "head": 6,
+     "tokens": [
+      "The",
+      " capital"
+     ],
+     "row": 68893441,
+     "norm": 3.2664
+    },
+    {
+     "layer": 1,
+     "ngram": 2,
+     "head": 7,
+     "tokens": [
+      "The",
+      " capital"
+     ],
+     "row": 72125094,
+     "norm": 2.6299
+    },
+    {
+     "layer": 1,
+     "ngram": 3,
+     "head": 0,
+     "tokens": [
+      "The",
+      " capital"
+     ],
+     "row": 84819127,
+     "norm": 2.7147
+    },
+    {
+     "layer": 1,
+     "ngram": 3,
+     "head": 1,
+     "tokens": [
+      "The",
+      " capital"
+     ],
+     "row": 96399166,
+     "norm": 2.7043
+    },
+    {
+     "layer": 1,
+     "ngram": 3,
+     "head": 2,
+     "tokens": [
+      "The",
+      " capital"
+     ],
+     "row": 109127716,
+     "norm": 2.7937
+    },
+    {
+     "layer": 1,
+     "ngram": 3,
+     "head": 3,
+     "tokens": [
+      "The",
+      " capital"
+     ],
+     "row": 116033600,
+     "norm": 2.7842
+    },
+    {
+     "layer": 1,
+     "ngram": 3,
+     "head": 4,
+     "tokens": [
+      "The",
+      " capital"
+     ],
+     "row": 120645850,
+     "norm": 2.9903
+    },
+    {
+     "layer": 1,
+     "ngram": 3,
+     "head": 5,
+     "tokens": [
+      "The",
+      " capital"
+     ],
+     "row": 134740073,
+     "norm": 2.5708
+    },
+    {
+     "layer": 1,
+     "ngram": 3,
+     "head": 6,
+     "tokens": [
+      "The",
+      " capital"
+     ],
+     "row": 148694853,
+     "norm": 2.9043
+    },
+    {
+     "layer": 1,
+     "ngram": 3,
+     "head": 7,
+     "tokens": [
+      "The",
+      " capital"
+     ],
+     "row": 154663250,
+     "norm": 2.6512
+    }
+   ]
+  },
+  {
+   "text": " of",
+   "id": 314,
+   "reads": [
+    {
+     "layer": 1,
+     "ngram": 2,
+     "head": 0,
+     "tokens": [
+      " capital",
+      " of"
+     ],
+     "row": 1651553,
+     "norm": 3.2131
+    },
+    {
+     "layer": 1,
+     "ngram": 2,
+     "head": 1,
+     "tokens": [
+      " capital",
+      " of"
+     ],
+     "row": 19979515,
+     "norm": 2.9001
+    },
+    {
+     "layer": 1,
+     "ngram": 2,
+     "head": 2,
+     "tokens": [
+      " capital",
+      " of"
+     ],
+     "row": 27917276,
+     "norm": 2.76
+    },
+    {
+     "layer": 1,
+     "ngram": 2,
+     "head": 3,
+     "tokens": [
+      " capital",
+      " of"
+     ],
+     "row": 32348025,
+     "norm": 3.206
+    },
+    {
+     "layer": 1,
+     "ngram": 2,
+     "head": 4,
+     "tokens": [
+      " capital",
+      " of"
+     ],
+     "row": 47616723,
+     "norm": 2.6896
+    },
+    {
+     "layer": 1,
+     "ngram": 2,
+     "head": 5,
+     "tokens": [
+      " capital",
+      " of"
+     ],
+     "row": 59365104,
+     "norm": 2.918
+    },
+    {
+     "layer": 1,
+     "ngram": 2,
+     "head": 6,
+     "tokens": [
+      " capital",
+      " of"
+     ],
+     "row": 64926246,
+     "norm": 2.6509
+    },
+    {
+     "layer": 1,
+     "ngram": 2,
+     "head": 7,
+     "tokens": [
+      " capital",
+      " of"
+     ],
+     "row": 74425477,
+     "norm": 2.6513
+    },
+    {
+     "layer": 1,
+     "ngram": 3,
+     "head": 0,
+     "tokens": [
+      "The",
+      " capital",
+      " of"
+     ],
+     "row": 86065014,
+     "norm": 2.5487
+    },
+    {
+     "layer": 1,
+     "ngram": 3,
+     "head": 1,
+     "tokens": [
+      "The",
+      " capital",
+      " of"
+     ],
+     "row": 90106938,
+     "norm": 2.3654
+    },
+    {
+     "layer": 1,
+     "ngram": 3,
+     "head": 2,
+     "tokens": [
+      "The",
+      " capital",
+      " of"
+     ],
+     "row": 102815028,
+     "norm": 2.8758
+    },
+    {
+     "layer": 1,
+     "ngram": 3,
+     "head": 3,
+     "tokens": [
+      "The",
+      " capital",
+      " of"
+     ],
+     "row": 117245417,
+     "norm": 2.6161
+    },
+    {
+     "layer": 1,
+     "ngram": 3,
+     "head": 4,
+     "tokens": [
+      "The",
+      " capital",
+      " of"
+     ],
+     "row": 123303241,
+     "norm": 2.6922
+    },
+    {
+     "layer": 1,
+     "ngram": 3,
+     "head": 5,
+     "tokens": [
+      "The",
+      " capital",
+      " of"
+     ],
+     "row": 131118151,
+     "norm": 2.8544
+    },
+    {
+     "layer": 1,
+     "ngram": 3,
+     "head": 6,
+     "tokens": [
+      "The",
+      " capital",
+      " of"
+     ],
+     "row": 147937240,
+     "norm": 2.6234
+    },
+    {
+     "layer": 1,
+     "ngram": 3,
+     "head": 7,
+     "tokens": [
+      "The",
+      " capital",
+      " of"
+     ],
+     "row": 151407871,
+     "norm": 2.6139
+    }
+   ]
+  },
+  {
+   "text": " France",
+   "id": 9338,
+   "reads": [
+    {
+     "layer": 1,
+     "ngram": 2,
+     "head": 0,
+     "tokens": [
+      " of",
+      " France"
+     ],
+     "row": 8495112,
+     "norm": 2.4338
+    },
+    {
+     "layer": 1,
+     "ngram": 2,
+     "head": 1,
+     "tokens": [
+      " of",
+      " France"
+     ],
+     "row": 19828000,
+     "norm": 2.4246
+    },
+    {
+     "layer": 1,
+     "ngram": 2,
+     "head": 2,
+     "tokens": [
+      " of",
+      " France"
+     ],
+     "row": 20742892,
+     "norm": 2.4468
+    },
+    {
+     "layer": 1,
+     "ngram": 2,
+     "head": 3,
+     "tokens": [
+      " of",
+      " France"
+     ],
+     "row": 33072330,
+     "norm": 2.6929
+    },
+    {
+     "layer": 1,
+     "ngram": 2,
+     "head": 4,
+     "tokens": [
+      " of",
+      " France"
+     ],
+     "row": 46810214,
+     "norm": 2.5817
+    },
+    {
+     "layer": 1,
+     "ngram": 2,
+     "head": 5,
+     "tokens": [
+      " of",
+      " France"
+     ],
+     "row": 57312600,
+     "norm": 2.3231
+    },
+    {
+     "layer": 1,
+     "ngram": 2,
+     "head": 6,
+     "tokens": [
+      " of",
+      " France"
+     ],
+     "row": 66169770,
+     "norm": 2.2399
+    },
+    {
+     "layer": 1,
+     "ngram": 2,
+     "head": 7,
+     "tokens": [
+      " of",
+      " France"
+     ],
+     "row": 74582860,
+     "norm": 2.5409
+    },
+    {
+     "layer": 1,
+     "ngram": 3,
+     "head": 0,
+     "tokens": [
+      " capital",
+      " of",
+      " France"
+     ],
+     "row": 82971435,
+     "norm": 3.1756
+    },
+    {
+     "layer": 1,
+     "ngram": 3,
+     "head": 1,
+     "tokens": [
+      " capital",
+      " of",
+      " France"
+     ],
+     "row": 99980181,
+     "norm": 2.8992
+    },
+    {
+     "layer": 1,
+     "ngram": 3,
+     "head": 2,
+     "tokens": [
+      " capital",
+      " of",
+      " France"
+     ],
+     "row": 102170702,
+     "norm": 2.7434
+    },
+    {
+     "layer": 1,
+     "ngram": 3,
+     "head": 3,
+     "tokens": [
+      " capital",
+      " of",
+      " France"
+     ],
+     "row": 119956430,
+     "norm": 3.3641
+    },
+    {
+     "layer": 1,
+     "ngram": 3,
+     "head": 4,
+     "tokens": [
+      " capital",
+      " of",
+      " France"
+     ],
+     "row": 123972380,
+     "norm": 2.7533
+    },
+    {
+     "layer": 1,
+     "ngram": 3,
+     "head": 5,
+     "tokens": [
+      " capital",
+      " of",
+      " France"
+     ],
+     "row": 134478038,
+     "norm": 2.8543
+    },
+    {
+     "layer": 1,
+     "ngram": 3,
+     "head": 6,
+     "tokens": [
+      " capital",
+      " of",
+      " France"
+     ],
+     "row": 145721167,
+     "norm": 2.8354
+    },
+    {
+     "layer": 1,
+     "ngram": 3,
+     "head": 7,
+     "tokens": [
+      " capital",
+      " of",
+      " France"
+     ],
+     "row": 156223370,
+     "norm": 2.6432
+    }
+   ]
+  },
+  {
+   "text": " is",
+   "id": 369,
+   "reads": [
+    {
+     "layer": 1,
+     "ngram": 2,
+     "head": 0,
+     "tokens": [
+      " France",
+      " is"
+     ],
+     "row": 5837027,
+     "norm": 2.9493
+    },
+    {
+     "layer": 1,
+     "ngram": 2,
+     "head": 1,
+     "tokens": [
+      " France",
+      " is"
+     ],
+     "row": 14227077,
+     "norm": 2.6559
+    },
+    {
+     "layer": 1,
+     "ngram": 2,
+     "head": 2,
+     "tokens": [
+      " France",
+      " is"
+     ],
+     "row": 21237745,
+     "norm": 2.9547
+    },
+    {
+     "layer": 1,
+     "ngram": 2,
+     "head": 3,
+     "tokens": [
+      " France",
+      " is"
+     ],
+     "row": 37866351,
+     "norm": 3.1788
+    },
+    {
+     "layer": 1,
+     "ngram": 2,
+     "head": 4,
+     "tokens": [
+      " France",
+      " is"
+     ],
+     "row": 45669552,
+     "norm": 2.992
+    },
+    {
+     "layer": 1,
+     "ngram": 2,
+     "head": 5,
+     "tokens": [
+      " France",
+      " is"
+     ],
+     "row": 59942607,
+     "norm": 2.9226
+    },
+    {
+     "layer": 1,
+     "ngram": 2,
+     "head": 6,
+     "tokens": [
+      " France",
+      " is"
+     ],
+     "row": 61285309,
+     "norm": 2.9931
+    },
+    {
+     "layer": 1,
+     "ngram": 2,
+     "head": 7,
+     "tokens": [
+      " France",
+      " is"
+     ],
+     "row": 76842022,
+     "norm": 2.4913
+    },
+    {
+     "layer": 1,
+     "ngram": 3,
+     "head": 0,
+     "tokens": [
+      " of",
+      " France",
+      " is"
+     ],
+     "row": 86537928,
+     "norm": 2.8002
+    },
+    {
+     "layer": 1,
+     "ngram": 3,
+     "head": 1,
+     "tokens": [
+      " of",
+      " France",
+      " is"
+     ],
+     "row": 95352900,
+     "norm": 2.3118
+    },
+    {
+     "layer": 1,
+     "ngram": 3,
+     "head": 2,
+     "tokens": [
+      " of",
+      " France",
+      " is"
+     ],
+     "row": 102591320,
+     "norm": 2.6239
+    },
+    {
+     "layer": 1,
+     "ngram": 3,
+     "head": 3,
+     "tokens": [
+      " of",
+      " France",
+      " is"
+     ],
+     "row": 111935612,
+     "norm": 2.9377
+    },
+    {
+     "layer": 1,
+     "ngram": 3,
+     "head": 4,
+     "tokens": [
+      " of",
+      " France",
+      " is"
+     ],
+     "row": 124600516,
+     "norm": 2.7153
+    },
+    {
+     "layer": 1,
+     "ngram": 3,
+     "head": 5,
+     "tokens": [
+      " of",
+      " France",
+      " is"
+     ],
+     "row": 130762205,
+     "norm": 2.7378
+    },
+    {
+     "layer": 1,
+     "ngram": 3,
+     "head": 6,
+     "tokens": [
+      " of",
+      " France",
+      " is"
+     ],
+     "row": 144949473,
+     "norm": 2.3681
+    },
+    {
+     "layer": 1,
+     "ngram": 3,
+     "head": 7,
+     "tokens": [
+      " of",
+      " France",
+      " is"
+     ],
+     "row": 150408723,
+     "norm": 2.5335
+    }
+   ]
+  }
+ ],
+ "off": {
+  "before": [
+   [
+    " Paris",
+    0.28546
+   ],
+   [
+    " known",
+    0.08881
+   ],
+   [
+    " __",
+    0.0804
+   ],
+   [
+    " ___",
+    0.06748
+   ],
+   [
+    " located",
+    0.05685
+   ],
+   [
+    " ______",
+    0.04974
+   ],
+   [
+    " a",
+    0.03542
+   ],
+   [
+    " _.",
+    0.02681
+   ],
+   [
+    " the",
+    0.01908
+   ],
+   [
+    " ____",
+    0.01697
+   ]
+  ],
+  "after": [
+   [
+    " important",
+    0.71854
+   ],
+   [
+    " great",
+    0.12073
+   ],
+   [
+    " well",
+    0.0516
+   ],
+   [
+    " very",
+    0.03892
+   ],
+   [
+    " $",
+    0.01083
+   ],
+   [
+    " about",
+    0.0096
+   ],
+   [
+    " the",
+    0.00899
+   ],
+   [
+    " public",
+    0.00741
+   ],
+   [
+    " ",
+    0.006
+   ],
+   [
+    " greater",
+    0.00365
+   ]
+  ],
+  "swapped": [
+   [
+    " a",
+    0.59073
+   ],
+   [
+    " an",
+    0.08033
+   ],
+   [
+    " the",
+    0.07754
+   ],
+   [
+    " home",
+    0.03086
+   ],
+   [
+    " full",
+    0.02617
+   ],
+   [
+    " one",
+    0.01918
+   ],
+   [
+    " in",
+    0.01255
+   ],
+   [
+    " about",
+    0.0125
+   ],
+   [
+    " famous",
+    0.01145
+   ],
+   [
+    " filled",
+    0.00937
+   ]
+  ],
+  "per_token": [
+   {
+    "p": 0.2664,
+    "is_upper_bound": false
+   },
+   {
+    "p": 0.24099,
+    "is_upper_bound": false
+   },
+   {
+    "p": 0.23568,
+    "is_upper_bound": false
+   },
+   {
+    "p": 0.7122,
+    "is_upper_bound": false
+   },
+   {
+    "p": 0.00307,
+    "is_upper_bound": false
+   }
+  ]
+ }
+}
