@@ -233,6 +233,10 @@ class Source:
         qtype_enum: GGMLQuantizationType | None = None,
         bytes_per_row: int = 0,
         size_bytes: int = 0,
+        eos: int | None = None,
+        vocab_size: int | None = None,
+        remote: bool = False,
+        revision: str | None = None,
     ):
         self.name = name
         self.family = family
@@ -243,6 +247,10 @@ class Source:
         self.vocab = vocab
         self.can_turn_off = can_turn_off
         self.size_bytes = size_bytes
+        self.eos = eos
+        self.vocab_size = vocab_size if vocab_size is not None else (len(vocab) if vocab is not None else None)
+        self.remote = remote
+        self.revision = revision
         self._layout = layout
         self._memmap = memmap
         self._qtype_enum = qtype_enum
@@ -396,4 +404,5 @@ def open_table(path) -> Source:
         qtype_enum=qtype_enum,
         bytes_per_row=bytes_per_row,
         size_bytes=size_bytes,
+        eos=eos,
     )

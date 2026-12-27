@@ -86,3 +86,36 @@ def gguf_offsets_beyond_rows(tmp_path):
     _add_ple(w, offsets=[0, 2, 5, 10, 17, 28, 41, 58, 77, 100, 129, 160, 197, 238, 281, 328])
     w.add_tensor("per_layer_token_embd.weight", np.zeros((10, 8), dtype=np.float32))
     return _finish(w, path)
+
+
+@pytest.fixture
+def tiny_source(tiny_gguf):
+    from misterx.table import open_table
+
+    return open_table(tiny_gguf.path)
+
+
+def _write_wordlevel(path, vocab):
+    from tokenizers import Tokenizer, models, pre_tokenizers
+
+    tok = Tokenizer(models.WordLevel(vocab, unk_token="<unk>"))
+    tok.pre_tokenizer = pre_tokenizers.Whitespace()
+    tok.save(str(path))
+    return str(path)
+
+
+@pytest.fixture
+def tiny_tok_file(tmp_path):
+    return _write_wordlevel(tmp_path / "tiny_tokenizer.json", {"<unk>": 0, "a": 1, "b": 2, "c": 3})
+
+
+@pytest.fixture
+def tiny_tok(tiny_tok_file, tiny_source):
+    from misterx.lookup import load_tokenizer
+
+    return load_tokenizer(tiny_tok_file, tiny_source)
+
+
+@pytest.fixture
+def other_tok_file(tmp_path):
+    return _write_wordlevel(tmp_path / "other_tokenizer.json", {"<unk>": 0, "a": 1, "b": 2, "z": 3})
