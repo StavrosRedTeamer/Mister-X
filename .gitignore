@@ -1,0 +1,15 @@
+# internal notes, not published
+docs/superpowers/
+docs/dati-tecnici.md
+docs/registro-prove.md
+.freebuff/
+AGENTS.md
+
+*.gguf
+.venv/
+__pycache__/
+*.egg-info/
+build/
+dist/
+.pytest_cache/
+.superpowers/
