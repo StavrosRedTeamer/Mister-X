@@ -1,0 +1,53 @@
+# How the tables are addressed
+
+What Mister-X needs to know about each model family. Everything here was read from public configurations and code,
+then checked as described in [results.md](results.md).
+
+| | Qwen4-35B-A3B | Qwen3.8-Flash-Next | DeepSeek-V4.1-Flash-1214 | LongCat-Flash-Lite |
+|---|---|---|---|---|
+| N-gram sizes (tokens) | 2-3 | 2-3 | 2-4 | 2-4 |
+| Rows read per token | 16 | 16 | 24 in each of 2 layers | 12 |
+| Values per row | 128 | 160 | 256 | 256 |
+| Rows in use | 160,003,086 | 320,001,446 | 384,006,168 + 384,016,682 | 122,683,536 |
+| Layers (counted from 0) | 1 | 1 | 1 and 14 | model input |
+| Published format | BF16, 128 parts | BF16, 128 parts | F8_E4M3 with F8_E8M0 scales | BF16, 12 tables |
+
+The address goes one way: from the last tokens to the rows. A row does not say which words lead to it, so no tool can
+list "the facts in the table".
+
+## Qwen 4 and Flash-Next
+`t0` is the current token, `t1` and `t2` the ones before it; arithmetic is modulo 2^64.
+```
+h2 = t0*k0 XOR t1*k1            h3 = h2 XOR t2*k2
+row = h % size[head] + start[head]      heads 0-7 use h2, heads 8-15 use h3
+```
+- `k = 23703573157769, 20109073645365, 8052911324071` in both models.
+- The 16 sizes are the primes that follow 10,000,000 (Qwen 4) or 20,000,000 (Flash-Next).
+- Missing positions count as the end-of-text token. An end-of-text token **before** the current one replaces itself and
+  everything older; the current token never cuts its own context.
+- That token is 248044. The tokenizer stored in the GGUF names a different one (248046): use `ple.eos_token_id`.
+
+In GGUF the table is one tensor, `per_layer_token_embd.weight`, described by the `qwen4exp.ple.*` keys. The last 498 rows
+of Qwen 4 are padding and are never read. Configurations count layers from 1; tensors and GGUF count from 0.
+
+## DeepSeek V4.1
+- Every token id is first reduced: tokens whose text is equal after removing case, accents and outer spaces share one id. The reduced
+  vocabulary must have exactly 99,092 entries, because every multiplier is derived from that number.
+- Same XOR scheme, up to 4 tokens. Each layer has its own multipliers (NumPy generator, seed `10007 * layer`) and its own primes, from
+  16,000,000 up, never reused. Missing positions are filled with the padding token; end-of-text cuts nothing.
+- A row is 256 F8_E4M3 numbers; each group of 32 is multiplied by its own F8_E8M0 scale.
+
+## LongCat
+```
+row = (t0 + t1*V + t2*V^2 + t3*V^3) % (78*V + 2*i + 1)      V = 131072, table i = 0..11
+```
+Tables 0-3 use 2 tokens, 4-7 use 3, 8-11 use 4. An earlier end-of-text token (id 2), everything before it and missing positions count as 0.
+Mister-X numbers the rows of the 12 tables one after the other.
+
+## Turning rows off
+llama.cpp can replace the table of a model with `--ple file.gguf`, if that file holds only `per_layer_token_embd.weight`. Large tables are read
+from the mapped file when needed, so a change to the file is seen at once by a running server. Mister-X writes only to its own copy of the table.
+
+## Traps
+- A wrong address is still a valid row number. Nothing crashes; the output just means nothing. Test against reference vectors.
+- For images llama.cpp uses a placeholder token at every position. Mister-X 0.1 only accepts text.
