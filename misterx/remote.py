@@ -60,6 +60,8 @@ def _get(url: str, span: tuple[int, int] | None = None, via: str | None = None) 
                     body = r.read(MAX_JSON + 1)
                     if len(body) > MAX_JSON:
                         raise RemoteError(f"unexpectedly large file: {url}")
+                    if len(body) < int(r.headers.get("Content-Length") or 0):
+                        raise RemoteError(f"the answer is shorter than announced: {url}; try again")
                     return body, len(body), r.url
                 if r.status != 206:  # do not read it: it may be the whole 100 GB file
                     raise RemoteError(f"the server answered {r.status} instead of 206: it cannot send parts of {url}")
@@ -85,7 +87,7 @@ def _get(url: str, span: tuple[int, int] | None = None, via: str | None = None) 
 def _json(body: bytes, what: str) -> dict:
     try:
         value = json.loads(body)
-    except ValueError:
+    except (ValueError, RecursionError):
         value = None
     if not isinstance(value, dict):
         raise RemoteError(f"invalid JSON in {what}")
@@ -171,7 +173,8 @@ class _Files:
             header, data, size = self.headers[file]
             try:
                 dtype, shape, (first, end) = (header[name][k] for k in ("dtype", "shape", "data_offsets"))
-                ok = 0 <= first and data + end <= size and end - first == math.prod(shape) * ITEM_BYTES[dtype]
+                ok = all(type(n) is int and n >= 0 for n in (*shape, first, end))
+                ok = ok and data + end <= size and end - first == math.prod(shape) * ITEM_BYTES[dtype]
             except (KeyError, TypeError, ValueError):
                 ok = False
             if not ok:
@@ -276,7 +279,14 @@ class RemoteSource(Source):
         return values.reshape(len(ids), -1)
 
 
+def _check_numbers(c: dict, **limits: int) -> None:
+    for key, limit in limits.items():
+        if type(c[key]) is not int or not 0 <= c[key] <= limit:
+            raise RemoteError(f"unexpected {key} in the configuration: {str(c[key])[:40]}; this model is not supported")
+
+
 def _open_qwen(files: _Files, c: dict) -> RemoteSource:
+    _check_numbers(c, ngram_size=8, heads_per_ngram=64, split_ngram_parts=4096, eos_token_id=2**31, vocab_size=2**31)
     layer = c["ple_layer_ids"][0] - 1  # the configuration counts layers from 1
     prefix = f"model.language_model.layers.{layer}.ple.ple_embedding."
     heads, eos = c["heads_per_ngram"], c["eos_token_id"]
@@ -292,9 +302,12 @@ def _open_qwen(files: _Files, c: dict) -> RemoteSource:
         len(c["ple_layer_ids"]) != 1
         or len(multipliers) != c["ngram_size"]
         or len(sizes) != (c["ngram_size"] - 1) * heads
+        or min(multipliers) < 0
         or min(sizes) <= 0
+        or row_dim <= 0
         or offsets != np.cumsum([0, *sizes[:-1]]).tolist()
         or sum(sizes) > rows * len(shards)
+        or any(s not in files.file_of for s in shards)
     ):
         raise RemoteError("unexpected n-gram layout: this model is not supported")
     layout = XorLayout(multipliers, sizes, heads, eos, eos)
@@ -306,7 +319,13 @@ def _open_qwen(files: _Files, c: dict) -> RemoteSource:
 
 
 def _open_deepseek(files: _Files, c: dict) -> RemoteSource:
+    _check_numbers(
+        c, engram_max_ngram_size=8, engram_n_heads=64, engram_vocab_size=2**31, engram_compressed_vocab_size=2**31,
+        engram_pad_token_id=2**31, engram_head_dim=2**16, vocab_size=2**31,
+    )  # fmt: skip
     layers, counts = c["engram_layer_ids"], c["engram_num_embeddings"]
+    if not 0 < len(layers) <= 16:
+        raise RemoteError("unexpected engram_layer_ids: this model is not supported")
     small = compressed_map(Tokenizer.from_file(remote_tokenizer(files.repo, files.sha)))
     # the vocabulary size sets every multiplier: a mismatch would silently point to other rows
     if max(small) + 1 != c["engram_compressed_vocab_size"]:
@@ -334,6 +353,7 @@ def _open_deepseek(files: _Files, c: dict) -> RemoteSource:
 
 
 def _open_longcat(files: _Files, c: dict) -> RemoteSource:
+    _check_numbers(c, vocab_size=2**24, ngram_vocab_size_ratio=2**16, eos_token_id=2**31)
     vocab, ratio, eos = c["vocab_size"], c["ngram_vocab_size_ratio"], c["eos_token_id"]
     if (c["emb_neighbor_num"], c["emb_split_num"]) != (4, 4):
         raise RemoteError("unexpected n-gram layout: this model is not supported")
@@ -368,7 +388,9 @@ def open_remote(repo: str, revision: str | None = None) -> Source:
         raise RemoteError(f"{repo}: model type {found} is not supported (Qwen 4, DeepSeek V4.1 and LongCat are)")
     try:
         return opener(_Files(repo, sha), text)
-    except (KeyError, TypeError, IndexError) as e:
+    except RemoteError:
+        raise
+    except (KeyError, TypeError, IndexError, ValueError, OverflowError, MemoryError) as e:
         raise RemoteError(f"{repo}: unexpected configuration ({e!r}); this model is not supported") from None
 
 
@@ -385,5 +407,10 @@ def remote_tokenizer(repo: str, revision: str) -> str:
         part = f"{path}.{os.getpid()}"
         with open(part, "wb") as f:
             f.write(body)
+        try:
+            Tokenizer.from_file(part)  # a bad file must not stay in the cache
+        except Exception as e:  # the library raises plain Exception
+            os.remove(part)
+            raise RemoteError(f"the tokenizer of {repo} cannot be read: {e}") from None
         os.replace(part, path)
     return path

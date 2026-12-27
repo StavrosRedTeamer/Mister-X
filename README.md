@@ -19,8 +19,8 @@ misterx rows hf:Qwen/Qwen4-35B-A3B "The capital of France is"
 misterx ui hf:deepseek-ai/DeepSeek-V4.1-Flash-1214
 ```
 
-`hf:` reads only the rows of your sentence from Hugging Face: a few megabytes, index included, instead of a 203 GB table. The tokenizer is downloaded once.
-It took 5 to 14 seconds per sentence here.
+`hf:` reads only the rows of your sentence from Hugging Face: a few megabytes, index included, instead of a 203 GB table. The tokenizer is downloaded the first time only
+(6 to 13 MB). After that a sentence took 5 to 14 seconds here. The limit is 100 tokens.
 
 ## Turn the memory off
 
@@ -59,7 +59,7 @@ Probability of the top answer ' Paris' with only one token off:
 | Family | Which rows | Row contents | `off` |
 |---|---|---|---|
 | Qwen4-35B-A3B | yes | local GGUF or `hf:` | local GGUF |
-| Qwen3.8-Flash-Next | yes | `hf:`; a GGUF should work, not tried | not tried |
+| Qwen3.8-Flash-Next | yes | `hf:` | not yet: the published GGUFs are split into several files, and Mister-X needs a single one |
 | DeepSeek-V4.1-Flash-1214 | yes | `hf:` | no |
 | LongCat-Flash-Lite | yes | `hf:` | no |
 
@@ -71,6 +71,8 @@ The addressing rules are checked against vectors from the original code, or from
 - **Not "where the facts are".** On 20 sentences chosen before the run, turning the rows off changed the first answer in 6 facts out of 10
   and in 8 everyday sentences out of 10. The table matters for ordinary language at least as much as for facts.
 - **Off is not always worse.** Sometimes the original answer becomes *more* likely.
+- **It is not always one word.** In "Mount Everest is the highest mountain in the", turning off any single word leaves "world" above 95%.
+  All of them together remove it ([picture](docs/img/everest-dark.png)).
 - The size (norm) of a row does not say how important it is.
 - It cannot list the contents of the table: addresses go from words to rows, not back.
 - Probabilities depend on the quantization and on which layers run on the GPU. Compare numbers of the same run only.

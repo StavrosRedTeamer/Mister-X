@@ -431,7 +431,7 @@ function table(t, off) {
       el("td", {textContent: r.head}),
       el("td", {className: "l"}, ...r.tokens.flatMap((s, i) => [i ? " · " : null, token(s)]).filter(Boolean)),
       el("td", {textContent: num(r.row)}),
-      el("td", {textContent: r.norm.toFixed(4)}),
+      el("td", {textContent: r.norm === null ? "–" : r.norm.toFixed(4)}),
       el("td", {textContent: t.id}));
     if (off) row.append(el("td", {className: "l"}, el("span", {className: "slot redacted"}), el("span", {className: "sr", textContent: "off"})));
     return row;

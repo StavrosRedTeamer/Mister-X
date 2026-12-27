@@ -166,12 +166,82 @@ def test_make_copy_refuses_existing(tiny_source, tmp_path):
     assert out.read_bytes() == b"keep me"
 
 
-def test_stale_part_is_overwritten(tiny_source, tiny_gguf, tmp_path):
-    out = tmp_path / "copy.gguf"
-    Path(str(out) + ".part").write_bytes(b"old junk from another run")
-    make_copy(tiny_source, str(out))
-    assert np.array_equal(read_copy(str(out)), tiny_gguf.data)
-    assert not Path(str(out) + ".part").exists()
+@pytest.mark.parametrize("kind", ["file", "link", "model"])
+def test_existing_part_file_is_never_touched(tiny_gguf, tmp_path, kind):
+    model = Path(tiny_gguf.path)
+    out = str(tmp_path / "copy.gguf")
+    part = Path(out + ".part")
+    if kind == "file":
+        part.write_bytes(b"someone's file")
+    elif kind == "link":
+        part.symlink_to(model)
+    else:
+        model = model.rename(part)
+    before, model_before = part.read_bytes(), model.read_bytes()
+    with pytest.raises(AblateError, match="part already exists"):
+        make_copy(open_table(str(model)), out)
+    assert part.read_bytes() == before and model.read_bytes() == model_before
+    assert not os.path.exists(out)
+
+
+def _crash(model, copy, ids):
+    code = (
+        "import json,os,sys; from misterx.table import open_table; from misterx.ablate import replaced\n"
+        "cm = replaced(open_table(sys.argv[1]), sys.argv[2], json.loads(sys.argv[3])); cm.__enter__(); os._exit(1)"
+    )
+    subprocess.run([sys.executable, "-c", code, model, copy, json.dumps(ids)])
+
+
+def test_crash_then_another_model(tiny_gguf, tiny_source, tiny_gguf_other, tiny_copy):
+    before = Path(tiny_copy).read_bytes()
+    _crash(tiny_gguf.path, tiny_copy, [3, 7])
+    crashed = Path(tiny_copy).read_bytes()
+    with pytest.raises(AblateError, match="another model"):
+        recover(open_table(tiny_gguf_other.path), tiny_copy)
+    assert Path(tiny_copy).read_bytes() == crashed != before
+    assert recover(tiny_source, tiny_copy) == 2  # the journal is still there for the right model
+    assert Path(tiny_copy).read_bytes() == before
+
+
+def test_crash_then_renamed_copy(tiny_gguf, tiny_source, tiny_copy, tmp_path, monkeypatch):
+    monkeypatch.setattr(ablate, "_sample", lambda source: np.array([100]))  # a big table: the sample misses the row
+    _crash(tiny_gguf.path, tiny_copy, [3])
+    renamed = str(tmp_path / "renamed.gguf")
+    os.rename(tiny_copy, renamed)
+    with pytest.raises(AblateError, match="does not match"):
+        with replaced(tiny_source, renamed, [3]):
+            pass
+
+
+def test_path_swapped_during_a_run_never_reaches_the_model(tiny_gguf, tiny_source, tiny_copy):
+    before = Path(tiny_gguf.path).read_bytes()
+    with replaced(tiny_source, tiny_copy, [3, 7]):
+        os.rename(tiny_copy, tiny_copy + ".moved")
+        os.symlink(tiny_gguf.path, tiny_copy)
+    assert Path(tiny_gguf.path).read_bytes() == before
+    assert np.array_equal(read_copy(tiny_copy + ".moved"), tiny_gguf.data)
+
+
+def test_journal_exists_whenever_rows_may_be_off(tiny_source, tiny_copy, monkeypatch):
+    seen = []
+    write = ablate._Copy.write
+    monkeypatch.setattr(ablate._Copy, "write", lambda self, ids, data: (seen.append(json.loads(Path(self.journal).read_text())), write(self, ids, data)))
+    with replaced(tiny_source, tiny_copy, [3, 7]):
+        pass
+    assert seen == [[3, 7], [3, 7]]  # turning off, then putting back
+
+
+def test_read_only_copy(tiny_source, tiny_copy):
+    os.chmod(tiny_copy, 0o444)
+    if os.access(tiny_copy, os.W_OK):
+        pytest.skip("root ignores permissions")
+    with pytest.raises(AblateError, match="cannot open the working copy"):
+        recover(tiny_source, tiny_copy)
+
+
+def test_comma_in_the_copy_path():
+    with pytest.raises(AblateError, match="comma"):
+        Runner("llama-server", "model.gguf", "a,b.gguf")
 
 
 def test_interrupted_make_copy_leaves_no_copy(tiny_source, tmp_path, monkeypatch):
@@ -219,7 +289,7 @@ def test_corrupt_journal_restores_whole_copy(tiny_source, tiny_copy, journal, ca
 
 def test_second_lock_refused(tiny_source, tiny_copy):
     before = Path(tiny_copy).read_bytes()
-    with ablate._locked(tiny_copy):
+    with ablate._open_copy(tiny_source, tiny_copy):
         with pytest.raises(AblateError, match="already in use"):
             with replaced(tiny_source, tiny_copy, [1]):
                 pass
@@ -340,6 +410,7 @@ def test_cli_off_json_creates_copy(tiny_gguf, tiny_tok_file, tmp_path, fake_serv
         "--server", fake_server, "--json", "a b c", "--", "--lazy-mode", "on",
     )  # fmt: skip
     assert r.returncode == 0, r.stderr
+    assert fake_env.with_suffix(".args").read_text().endswith("--lazy-mode on")
     data = json.loads(r.stdout)
     assert list(data) == ["model", "tokens", "off"]
     assert [t["text"] for t in data["tokens"]] == ["a", "b", "c"]
@@ -408,13 +479,13 @@ def test_recover_after_a_crash_through_another_name(tiny_source, tiny_copy, tmp_
     link = str(tmp_path / "link-to-copy.gguf")
     os.symlink(tiny_copy, link)
     before = Path(tiny_copy).read_bytes()
-    ablate._save_journal(link, [3])
+    Path(os.path.realpath(link) + ".off.json").write_text("[3]")
     with open(tiny_copy, "r+b") as f:
         f.seek(_read_header(tiny_copy).tensors[0].abs_offset + 3 * tiny_source._bytes_per_row)
         f.write(bytes(tiny_source._bytes_per_row))
     assert recover(tiny_source, tiny_copy) == 1
     assert Path(tiny_copy).read_bytes() == before
-    with ablate._locked(link), pytest.raises(AblateError, match="already in use"):
+    with ablate._open_copy(tiny_source, link), pytest.raises(AblateError, match="already in use"):
         recover(tiny_source, tiny_copy)
 
 
@@ -425,7 +496,15 @@ def test_tiny_effect_is_reported_not_refused(tiny_source, tiny_tok, tiny_copy):
     assert off["before"] == off["after"] == [["x", 0.5]]
 
 
-def test_cli_ui_with_real_engine(tiny_gguf, tiny_tok_file, tiny_copy, fake_server, fake_env):
+@pytest.fixture
+def ctrl_c_works():
+    # tests started in the background by a script ignore Ctrl+C, and so would the programs they start
+    old = signal.signal(signal.SIGINT, signal.default_int_handler)
+    yield
+    signal.signal(signal.SIGINT, old)
+
+
+def test_cli_ui_with_real_engine(tiny_gguf, tiny_tok_file, tiny_copy, fake_server, fake_env, ctrl_c_works):
     before = Path(tiny_copy).read_bytes()
     proc = subprocess.Popen(
         [sys.executable, "-m", "misterx.cli", "ui", tiny_gguf.path, "--tokenizer", tiny_tok_file,
@@ -496,3 +575,31 @@ def test_closing_during_a_run_restores_the_copy(tiny_source, tiny_tok, tiny_gguf
     assert errors and not thread.is_alive()
     assert Path(tiny_copy).read_bytes() == before and not os.path.exists(tiny_copy + ".off.json")
     assert not _alive(int(fake_env.read_text()))
+
+
+def test_an_answer_that_left_the_list_is_marked(tiny_source, tiny_tok, tiny_copy, capsys):
+    from misterx import cli
+
+    full, gone = [(3, "x", 0.6), (1, "y", 0.4)], [(1, "y", 0.7), (2, "z", 0.2)]
+    answers = iter([full, gone, full, gone, full, gone])
+    runner = SimpleNamespace(copy=tiny_copy, next_token=lambda ids: next(answers))
+    off = turn_off(tiny_source, tiny_tok, runner, "a b c")
+    assert off["per_token"] == [{"p": 0.2, "is_upper_bound": True}, {"p": 0.6, "is_upper_bound": False}, {"p": 0.2, "is_upper_bound": True}]
+    cli._print_off(off, [{"text": t} for t in "abc"])
+    assert capsys.readouterr().out.splitlines()[-3:] == ["'a': <0.20000", "'b': 0.60000", "'c': <0.20000"]
+
+
+def test_cli_hangup_stops_server(tiny_gguf, tiny_tok_file, tiny_copy, fake_server, fake_env, monkeypatch):
+    monkeypatch.setenv("MISTERX_FAKE_MODE", "slow")
+    proc = subprocess.Popen(
+        [sys.executable, "-m", "misterx.cli", "off", tiny_gguf.path, "--tokenizer", tiny_tok_file,
+         "--copy", tiny_copy, "--server", fake_server, "a b c"], stderr=subprocess.DEVNULL,
+    )  # fmt: skip
+    deadline = time.monotonic() + 10
+    while not (fake_env.exists() and fake_env.read_text()) and time.monotonic() < deadline:
+        time.sleep(0.05)
+    server = int(fake_env.read_text())
+    time.sleep(0.3)
+    proc.send_signal(signal.SIGHUP)
+    assert proc.wait(timeout=10) == 128 + signal.SIGHUP
+    assert not _alive(server)

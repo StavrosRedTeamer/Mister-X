@@ -4,7 +4,12 @@ import numpy as np
 from tokenizers import Tokenizer
 
 
+MAX_REMOTE_TOKENS = 100
+
+
 def load_tokenizer(path: str, source) -> Tokenizer:
+    if source.vocab_size is None:
+        raise ValueError("this file has no vocabulary, so the tokenizer cannot be checked: use the complete model file")
     try:
         tok = Tokenizer.from_file(str(path))
     except Exception as e:  # the library raises plain Exception
@@ -27,6 +32,10 @@ def _token_text(tok, i: int) -> str:
 
 
 def encode(tok, text: str) -> list[int]:
+    try:
+        text.encode()
+    except UnicodeEncodeError:
+        raise ValueError("the text is not valid UTF-8") from None
     ids = tok.encode(text, add_special_tokens=False).ids
     if not ids:
         raise ValueError("the text is empty")
@@ -35,6 +44,8 @@ def encode(tok, text: str) -> list[int]:
 
 def inspect_text(source, tok, text: str) -> list[dict]:
     ids = encode(tok, text)
+    if source.remote and len(ids) > MAX_REMOTE_TOKENS:
+        raise ValueError(f"the text has {len(ids)} tokens: at most {MAX_REMOTE_TOKENS} can be read from Hugging Face")
     texts = [_token_text(tok, i) for i in ids]
     rows = source.rows(ids)
     unique, where = np.unique(rows, return_inverse=True)
@@ -49,7 +60,7 @@ def inspect_text(source, tok, text: str) -> list[dict]:
                 "head": slot.head,
                 "tokens": texts[max(first, p - slot.ngram + 1) : p + 1],
                 "row": int(rows[p, k]),
-                "norm": round(float(norms[p, k]), 4),
+                "norm": round(float(norms[p, k]), 4) if np.isfinite(norms[p, k]) else None,  # NaN is not JSON
             }
             for k, slot in enumerate(source.slots)
         ]

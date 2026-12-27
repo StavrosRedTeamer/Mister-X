@@ -9,3 +9,6 @@ deepseek.json
 
 longcat.json
   output of modeling_longcat_ngram.py, meituan-longcat/LongCat-Flash-Lite @ b62b68827ead0b7fef3ba98b57f18484acaaec06 (MIT)
+
+deepseek_reduced.json
+  computed here: the token ids of deepseek.json after the vocabulary reduction, so that the tests run without the tokenizer

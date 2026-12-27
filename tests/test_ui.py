@@ -155,7 +155,7 @@ def test_page_loads_nothing_from_outside():
 
 def test_page_never_parses_strings_as_html():
     source = PAGE.read_text()
-    assert not re.search(r"innerHTML|insertAdjacentHTML|document\.write|outerHTML", source)
+    assert not re.search(r"innerHTML|insertAdjacentHTML|document\.write|outerHTML|HTMLUnsafe|createContextualFragment|DOMParser|srcdoc|eval\(|new Function", source)
 
 
 def test_script_text_stays_json_data():

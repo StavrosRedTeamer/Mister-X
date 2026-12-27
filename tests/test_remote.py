@@ -17,6 +17,7 @@ from tokenizers import Tokenizer, models, pre_tokenizers
 import misterx.remote as remote
 from misterx.addressing import XorLayout, compressed_map, deepseek_layouts, longcat_rows, xor_rows
 from misterx.lookup import inspect_text, load_tokenizer
+from misterx.table import Slot
 from misterx.remote import RemoteError, _decode_e4m3, _decode_e8m0, open_remote, remote_tokenizer
 
 
@@ -128,7 +129,7 @@ class Handler(BaseHTTPRequestHandler):
                 trunc = fake.truncate.get(path)
                 body = data if trunc is None else data[:trunc]
                 self.send_response(200)
-                self.send_header("Content-Length", str(len(body)))
+                self.send_header("Content-Length", str(len(body) + 10 * (path in fake.announce_more)))
                 self.end_headers()
                 self.wfile.write(body)
         except (BrokenPipeError, ConnectionResetError):
@@ -144,6 +145,7 @@ class FakeHF:
         self.force_429 = set()
         self.force_status = {}
         self.fail_once = {}
+        self.announce_more = set()
         self.drop = False
         self.ignore_range = set()
         self.bad_content_range = set()
@@ -258,7 +260,7 @@ def add_deepseek_repo(fake, repo="tiny/deepseek", sha="dsha"):
         "engram_vocab_size": 10,
         "engram_n_heads": 8,
         "engram_head_dim": 64,
-        "engram_pad_token_id": 0,
+        "engram_pad_token_id": 4,  # "A", which the reduction joins with "a" (1)
         "engram_compressed_vocab_size": comp,
     }
     layouts0 = deepseek_layouts(tc, pad=0)
@@ -431,8 +433,9 @@ def test_deepseek_scales_per_group(fake_hf):
     assert src.family == "deepseek_v41" and src.qtype == "F8_E4M3"
     assert src.row_dim == 64 and src.n_rows == sum(d.num_embs) and len(src.slots) == 48
     assert src.can_turn_off is False
+    assert src.slots == [Slot(i, n, h) for i in (1, 14) for n in (2, 3, 4) for h in range(8)]
     m = d.compressed
-    lay = deepseek_layouts(d.tc, pad=m[0])
+    lay = deepseek_layouts(d.tc, pad=1)
     exp1 = xor_rows([m[1], m[2]], lay[1])
     exp2 = xor_rows([m[1], m[2]], lay[14]) + d.num_embs[0]
     assert np.array_equal(src.rows([1, 2]), np.concatenate([exp1, exp2], axis=1))
@@ -454,7 +457,7 @@ def test_longcat_end_to_end(fake_hf):
     src = open_remote(lc.repo)
     assert src.family == "longcat_ngram" and src.qtype == "BF16"
     assert src.row_dim == 8 and src.n_rows == sum(lc.sizes) and len(src.slots) == 12
-    assert all(s.layer is None for s in src.slots)
+    assert src.slots == [Slot(None, n, h) for n in (2, 3, 4) for h in range(4)]
     assert src.can_turn_off is False
     local = longcat_rows([1, 2, 3], lc.vocab, lc.ratio, lc.eos)
     expected = local + np.array(lc.offsets, dtype=np.int64)[None, :]
@@ -601,13 +604,112 @@ def test_at_most_eight_requests_at_once(fake_hf, monkeypatch):
     q = add_qwen_repo(fake_hf)
     src = open_remote(q.repo)
     monkeypatch.setattr(remote, "MERGE_GAP", 0)
-    fake_hf.delay, fake_hf.max_active = 0.02, 0
+    fake_hf.delay = 0.02
+    get, lock, active, most = remote._get, threading.Lock(), 0, 0
+
+    def counted(*args, **kwargs):  # counted here: the server is still busy for a moment after it has answered
+        nonlocal active, most
+        with lock:
+            active += 1
+            most = max(most, active)
+        try:
+            return get(*args, **kwargs)
+        finally:
+            with lock:
+                active -= 1
+
+    monkeypatch.setattr(remote, "_get", counted)
     ids = list(range(0, 80, 2))
     assert np.array_equal(src.values(ids), q.shards[0][ids])
-    assert 1 < fake_hf.max_active <= 8
+    assert 1 < most <= 8
 
 
 def test_header_longer_than_the_first_request(fake_hf, monkeypatch):
     monkeypatch.setattr(remote, "HEADER_GUESS", 20)
     q = add_qwen_repo(fake_hf)
     assert np.array_equal(open_remote(q.repo).values([300]), q.shards[1][[300 - q.rows_per_shard]])
+
+
+def test_qwen_end_of_text_and_short_contexts(fake_hf):
+    from test_addressing import by_hand
+
+    tokens = [1, 2, 4, 3, 1, 2]  # 4 is the end-of-text token of this repository
+    q = add_qwen_repo(fake_hf)
+    assert open_remote(q.repo).rows(tokens).tolist() == by_hand(tokens, q.multipliers, q.head_sizes, 8, 4)
+
+
+def test_tokenizer_cut_short_is_not_kept(fake_hf):
+    q = add_qwen_repo(fake_hf)
+    path = f"/{q.repo}/resolve/{q.sha}/tokenizer-compat/tokenizer.json"
+    whole = fake_hf.files[path]
+    fake_hf.files[path] = whole[: len(whole) // 2]
+    with pytest.raises(RemoteError, match="cannot be read"):
+        remote_tokenizer(q.repo, q.sha)
+    fake_hf.files[path] = whole
+    assert Path(remote_tokenizer(q.repo, q.sha)).read_bytes() == whole
+
+
+def test_download_shorter_than_announced(fake_hf):
+    q = add_qwen_repo(fake_hf)
+    fake_hf.announce_more.add(f"/{q.repo}/resolve/{q.sha}/tokenizer-compat/tokenizer.json")
+    with pytest.raises(RemoteError, match="shorter"):
+        remote_tokenizer(q.repo, q.sha)
+
+
+def test_text_length_is_limited(fake_hf):
+    q = add_qwen_repo(fake_hf)
+    src = open_remote(q.repo)
+    with pytest.raises(ValueError, match="at most 100"):
+        inspect_text(src, load_tokenizer(remote_tokenizer(q.repo, q.sha), src), "a " * 101)
+
+
+BAD_CONFIG = [
+    *[("qwen", k, v) for k in ("ngram_size", "heads_per_ngram", "vocab_size", "eos_token_id") for v in ("3", None, -1, [3])],
+    *[("qwen", "ngram_size", 4), ("qwen", "heads_per_ngram", 4), ("qwen", "split_ngram_parts", 10**12), ("qwen", "split_ngram_parts", 3)],
+    *[("qwen", "ple_layer_ids", v) for v in ([], [2, 3], [5], "2", None)],
+    *[("deepseek", k, v) for k in ("vocab_size", "engram_n_heads", "engram_pad_token_id") for v in ("8", None, -1, 10**12)],
+    *[("deepseek", "engram_compressed_vocab_size", 5), ("deepseek", "engram_num_embeddings", [1, 2]), ("deepseek", "engram_layer_ids", [])],
+    *[("longcat", k, v) for k in ("emb_neighbor_num", "emb_split_num") for v in (3, None)],
+    *[("longcat", k, v) for k in ("vocab_size", "ngram_vocab_size_ratio", "eos_token_id") for v in ("2", None, -1)],
+]
+
+
+@pytest.mark.parametrize("family, key, value", BAD_CONFIG)
+def test_unexpected_configuration_is_refused(fake_hf, family, key, value):
+    repo = {"qwen": add_qwen_repo, "deepseek": add_deepseek_repo, "longcat": add_longcat_repo}[family](fake_hf)
+    repo.cfg.get("text_config", repo.cfg)[key] = value
+    put_file(fake_hf, repo.repo, repo.sha, "config.json", json.dumps(repo.cfg).encode())
+    with pytest.raises(RemoteError):
+        open_remote(repo.repo)
+
+
+@pytest.mark.parametrize("old, new", [(b'"BF16"', b'"F8_X"'), (b"[256,8]", b"[128,8]"), (b"[256,8]", b"[8,256]")])
+def test_unexpected_tensor_is_refused(fake_hf, old, new):
+    q = add_qwen_repo(fake_hf)
+    path = f"/{q.repo}/resolve/{q.sha}/shard1.safetensors"
+    assert old in fake_hf.files[path]
+    fake_hf.files[path] = fake_hf.files[path].replace(old, new)
+    with pytest.raises(RemoteError):
+        open_remote(q.repo).values([300])
+
+
+@pytest.mark.parametrize("name, values", [("ngram_heads_offsets", [1] * 16), ("ngram_heads_vocab_sizes", [10**6] * 16), ("layer_multipliers", [-3, 5, 7])])
+def test_unexpected_layout_is_refused(fake_hf, name, values):
+    q = add_qwen_repo(fake_hf)
+    path = f"/{q.repo}/resolve/{q.sha}/meta.safetensors"
+    raw = bytearray(fake_hf.files[path])
+    start = data_start(raw)
+    header = json.loads(raw[8:start])
+    at = start + next(v for k, v in header.items() if k.endswith(name))["data_offsets"][0]
+    new = np.array(values, dtype="<i8").tobytes()
+    raw[at : at + len(new)] = new
+    fake_hf.files[path] = bytes(raw)
+    with pytest.raises(RemoteError):
+        open_remote(q.repo)
+
+
+def test_deeply_nested_json(fake_hf):
+    put_meta(fake_hf, "tiny/deep", "deepsha")
+    put_file(fake_hf, "tiny/deep", "deepsha", "config.json", b"[" * 200000)
+    with pytest.raises(RemoteError, match="invalid JSON"):
+        open_remote("tiny/deep")

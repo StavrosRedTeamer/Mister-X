@@ -22,7 +22,7 @@ from gguf import GGML_QUANT_SIZES, GGMLQuantizationType
 from gguf.quants import dequantize
 
 from .lookup import encode
-from .table import TABLE_TENSOR, TURN_OFF_TYPES, _read_header
+from .table import TABLE_TENSOR, TURN_OFF_TYPES, _parse_header, _read_header
 
 SWAP_TEXT = "Once upon a time there was a small village near the sea."
 MAX_TOKENS = 32
@@ -36,7 +36,7 @@ class AblateError(ValueError):
     pass
 
 
-def _source_file(source):
+def _source_file(source) -> tuple[str, int]:
     if source._memmap is None:
         raise AblateError("turning the memory off needs the whole model on this computer")
     if not source.can_turn_off:
@@ -44,43 +44,9 @@ def _source_file(source):
     return source._memmap.filename, int(source._memmap.offset)
 
 
-def _copy_header(copy):
-    hdr = _read_header(copy)
-    if len(hdr.tensors) != 1 or hdr.tensors[0].name != TABLE_TENSOR:
-        raise AblateError(f"{copy} is not a table-only working copy: it must hold only {TABLE_TENSOR}")
-    return hdr, hdr.tensors[0]
-
-
-def _check_target(source, copy):
-    src, _ = _source_file(source)
-    try:
-        same = os.path.samefile(src, copy)
-    except OSError:
-        raise AblateError(f"the working copy {copy} does not exist; create it first") from None
-    if same:
-        raise AblateError("the working copy is the original model file: Mister-X never writes to the model")
-    hdr, t = _copy_header(copy)
-    if t.qtype != int(source._qtype_enum) or t.shape != (source.row_dim, source.n_rows) or t.abs_offset + source.size_bytes != hdr.size:
-        raise AblateError(f"{copy} does not match the model table (same type, shape and size are required)")
-    return hdr, t
-
-
-def _copy_raw(copy, tensor, ids, bpr):
-    mm = np.memmap(copy, dtype=np.uint8, mode="r", offset=tensor.abs_offset, shape=(tensor.shape[1], bpr))
-    return np.array(mm[ids], dtype=np.uint8, copy=True)
-
-
-def _check_copy(source, copy):
-    hdr, t = _check_target(source, copy)
-    ids = np.random.default_rng(0).choice(source.n_rows, size=min(_SAMPLE, source.n_rows), replace=False)
-    if not np.array_equal(_copy_raw(copy, t, ids, source._bytes_per_row), source.raw(ids)):
-        raise AblateError(f"{copy} does not match the original table: create the working copy again from the model")
-    return hdr, t
-
-
 def _fsync_dir(path):
     with contextlib.suppress(OSError):
-        fd = os.open(os.path.dirname(os.path.abspath(path)) or ".", os.O_RDONLY)
+        fd = os.open(os.path.dirname(os.path.abspath(path)), os.O_RDONLY)
         os.fsync(fd)
         os.close(fd)
 
@@ -101,7 +67,7 @@ def make_copy(source, out) -> None:
     src, src_off = _source_file(source)
     if os.path.lexists(out):
         raise AblateError(f"the working copy {out} already exists: choose a new path or remove it")
-    folder = os.path.dirname(os.path.abspath(out)) or "."
+    folder = os.path.dirname(os.path.abspath(out))
     if not os.path.isdir(folder):
         raise AblateError(f"the folder for the working copy does not exist: {folder}")
     free, need = shutil.disk_usage(folder).free, source.size_bytes + MARGIN
@@ -109,8 +75,16 @@ def make_copy(source, out) -> None:
         raise AblateError(f"not enough free space in {folder}: need {need / 1e9:.2f} GB, {free / 1e9:.2f} GB free")
     part = out + ".part"
     try:
+        open(part, "xb").close()  # "x": whatever already has this name, even a link to the model, is never touched
+    except FileExistsError:
+        raise AblateError(
+            f"{part} already exists: another misterx is creating this copy, or an earlier one was interrupted. "
+            "If it is not one of your files and no misterx is running, remove it and try again"
+        ) from None
+    try:
         with contextlib.closing(gguf.GGUFWriter(part, source.family)) as w:
-            w.add_tensor_info(TABLE_TENSOR, (source.n_rows, source._bytes_per_row), np.dtype("uint8"), source.size_bytes, raw_dtype=source._qtype_enum)
+            shape = (source.n_rows, source._bytes_per_row)
+            w.add_tensor_info(TABLE_TENSOR, shape, np.dtype("uint8"), source.size_bytes, raw_dtype=source._qtype_enum)
             w.write_header_to_file()
             w.write_kv_data_to_file()
             w.write_ti_data_to_file()
@@ -129,7 +103,7 @@ def make_copy(source, out) -> None:
 
 
 def read_copy(copy) -> np.ndarray:
-    _, t = _copy_header(copy)
+    t = _read_header(copy).tensors[0]
     row_dim, n_rows = t.shape
     qtype = GGMLQuantizationType(t.qtype)
     block, size = GGML_QUANT_SIZES[qtype]
@@ -137,143 +111,146 @@ def read_copy(copy) -> np.ndarray:
     return np.asarray(dequantize(np.array(mm), qtype))
 
 
+class _Copy:
+    """A working copy, open and locked. One descriptor does it all: a path that changes meanwhile cannot mislead it."""
+
+    def __init__(self, source, path, f):
+        self.source, self.path, self.fd = source, path, f.fileno()
+        self.journal = os.path.realpath(path) + ".off.json"  # the same whatever name the copy is opened with
+        self.size = source._bytes_per_row
+        with open(os.dup(self.fd), "rb") as g:
+            header = _parse_header(g)
+        if [t.name for t in header.tensors] != [TABLE_TENSOR]:
+            raise AblateError(f"{path} is not a table-only working copy: it must hold only {TABLE_TENSOR}")
+        t = header.tensors[0]
+        self.offset = t.abs_offset
+        same = t.qtype == int(source._qtype_enum) and t.shape == (source.row_dim, source.n_rows)
+        if not same or t.abs_offset + source.size_bytes != header.size:
+            raise AblateError(f"{path} does not match the model table (same type, shape and size are required)")
+
+    def _differ(self, ids) -> int:
+        """How many of these rows differ from the model."""
+        want = self.source.raw(ids)
+        return sum(os.pread(self.fd, self.size, self.offset + int(i) * self.size) != w.tobytes() for i, w in zip(ids, want))
+
+    def check(self, ids) -> None:
+        """Refuse a copy of another table, or one that still has some of these rows off."""
+        if self._differ(np.union1d(_sample(self.source), np.asarray(ids, dtype=np.int64))):
+            raise AblateError(f"{self.path} does not match the original table: remove it and let misterx create it again")
+
+    def write(self, ids, data) -> None:
+        for i, row in zip(ids, data):
+            os.pwrite(self.fd, row.tobytes(), self.offset + int(i) * self.size)
+        os.fsync(self.fd)
+
+    @contextlib.contextmanager
+    def replaced(self, ids: list[int], with_ids: list[int] | None = None):
+        new = np.zeros((len(ids), self.size), np.uint8) if with_ids is None else self.source.raw(with_ids)
+        with open(self.journal, "wb", buffering=0) as f:
+            f.write(json.dumps([int(i) for i in ids]).encode())
+            os.fsync(f.fileno())
+        _fsync_dir(self.journal)
+        try:
+            self.write(ids, new)
+            yield
+        finally:
+            self.write(ids, self.source.raw(ids))
+            self._drop_journal()
+
+    def _drop_journal(self) -> None:
+        os.remove(self.journal)
+        _fsync_dir(self.journal)
+
+    def recover(self) -> int:
+        """Put back the rows an interrupted run left off."""
+        try:
+            with open(self.journal, "rb") as f:
+                ids = json.loads(f.read())
+            if type(ids) is not list or any(type(i) is not int or not 0 <= i < self.source.n_rows for i in ids):
+                raise ValueError
+        except FileNotFoundError:
+            return 0
+        except ValueError:
+            ids = None
+        sample = np.setdiff1d(_sample(self.source), ids or [])
+        # without a readable journal some sampled rows may be off, but most must still match
+        if self._differ(sample) > (len(sample) // 2 if ids is None else 0):
+            raise AblateError(
+                f"{self.path} was left with rows off by a run with another model: open it once with that model, or remove "
+                f"both {self.path} and {self.journal}"
+            )
+        if ids is None:
+            print(f"misterx: {self.journal} is damaged: restoring the whole copy", file=sys.stderr, flush=True)
+            restored = self._restore_all()
+        else:
+            self.write(ids, self.source.raw(ids))
+            restored = len(ids)
+        self._drop_journal()
+        return restored
+
+    def _restore_all(self) -> int:
+        restored = 0
+        step = max(1, BLOCK // self.size)
+        for start in range(0, self.source.n_rows, step):
+            ids = np.arange(start, min(start + step, self.source.n_rows))
+            want = self.source.raw(ids)
+            have = os.pread(self.fd, want.nbytes, self.offset + start * self.size)
+            off = (want != np.frombuffer(have, np.uint8).reshape(want.shape)).any(axis=1)
+            if off.any():
+                self.write(ids[off], want[off])
+                restored += int(off.sum())
+        return restored
+
+
+def _sample(source) -> np.ndarray:
+    return np.random.default_rng(0).choice(source.n_rows, size=min(_SAMPLE, source.n_rows), replace=False)
+
+
 @contextlib.contextmanager
-def _locked(copy):
+def _open_copy(source, path):
     try:
         import fcntl
     except ImportError:
         raise AblateError("turning the memory off is not supported on Windows: use Linux or macOS") from None
+    model, _ = _source_file(source)
     try:
-        f = open(copy, "rb")
+        f = open(path, "r+b", buffering=0)
     except OSError as e:
-        raise AblateError(f"cannot open the working copy {copy}: {e.strerror}") from None
-    try:
-        fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except BlockingIOError:
-        f.close()
-        raise AblateError(f"the working copy {copy} is already in use by another misterx") from None
-    try:
-        yield
-    finally:
-        f.close()
-
-
-def _journal(copy):
-    return os.path.realpath(copy) + ".off.json"  # the same file whatever name the copy is opened with
-
-
-def _save_journal(copy, ids):
-    path = _journal(copy)
-    with open(path, "wb", buffering=0) as f:
-        f.write(json.dumps([int(i) for i in ids]).encode())
-        os.fsync(f.fileno())
-    _fsync_dir(path)
-
-
-def _drop_journal(copy):
-    path = _journal(copy)
-    os.remove(path)
-    _fsync_dir(path)
-
-
-def _write_rows(copy, offset, ids, data):
-    if not ids: return
-    with open(copy, "r+b", buffering=0) as f:
-        for row, raw in zip(ids, data):
-            f.seek(offset + row * len(raw))
-            f.write(raw)
-        os.fsync(f.fileno())
-
-
-def _restore_rows(source, copy, t, ids):
-    ids = list(dict.fromkeys(int(i) for i in ids))
-    _write_rows(copy, t.abs_offset, ids, source.raw(ids))
-    return len(ids)
-
-
-def _restore_all(source, copy, t):
-    src, src_off = _source_file(source)
-    bpr, n_rows = source._bytes_per_row, source.n_rows
-    step = max(1, BLOCK // bpr)
-    changed = 0
-    with open(src, "rb") as sf, open(copy, "r+b", buffering=0) as cf:
-        for start in range(0, n_rows, step):
-            n = min(step, n_rows - start)
-            sf.seek(src_off + start * bpr)
-            want = sf.read(n * bpr)
-            cf.seek(t.abs_offset + start * bpr)
-            have = cf.read(n * bpr)
-            if want == have:
-                continue
-            a = np.frombuffer(want, np.uint8).reshape(n, bpr)
-            diff = np.nonzero((a != np.frombuffer(have, np.uint8).reshape(n, bpr)).any(axis=1))[0]
-            for i in diff:
-                cf.seek(t.abs_offset + (start + int(i)) * bpr)
-                cf.write(a[i])
-            changed += len(diff)
-        os.fsync(cf.fileno())
-    return changed
-
-
-def _recover_locked(source, copy):
-    path = _journal(copy)
-    if not os.path.exists(path):
-        return 0
-    _, t = _check_target(source, copy)
-    try:
-        with open(path, "rb") as f:
-            ids = json.loads(f.read())
-        if type(ids) is not list or any(type(i) is not int or not 0 <= i < source.n_rows for i in ids):
-            raise ValueError
-    except (OSError, ValueError):
-        print(f"misterx: the journal {path} is damaged or incomplete; restoring the whole copy from the model", file=sys.stderr, flush=True)
-        changed = _restore_all(source, copy, t)
-    else:
-        changed = _restore_rows(source, copy, t, ids)
-    _drop_journal(copy)
-    return changed
+        raise AblateError(f"cannot open the working copy {path}: {e.strerror}") from None
+    with f:
+        if os.path.samestat(os.fstat(f.fileno()), os.stat(model)):
+            raise AblateError("the working copy is the original model file: Mister-X never writes to the model")
+        try:
+            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise AblateError(f"the working copy {path} is already in use by another misterx") from None
+        yield _Copy(source, path, f)
 
 
 def recover(source, copy) -> int:
-    with _locked(copy):
-        _source_file(source)
-        _check_target(source, copy)
-        return _recover_locked(source, copy)
-
-
-@contextlib.contextmanager
-def _replaced(source, copy, tensor, ids, with_ids):
-    _save_journal(copy, ids)
-    try:
-        raw = np.zeros((len(ids), source._bytes_per_row), np.uint8) if with_ids is None else source.raw(with_ids)
-        _write_rows(copy, tensor.abs_offset, ids, raw)
-        yield
-    finally:
-        _restore_rows(source, copy, tensor, ids)
-        _drop_journal(copy)
+    with _open_copy(source, copy) as c:
+        return c.recover()
 
 
 @contextlib.contextmanager
 def replaced(source, copy, ids, with_ids=None):
     ids = source._validate_ids(ids).tolist()
-    if with_ids is not None:
-        with_ids = source._validate_ids(with_ids).tolist()
-        if len(with_ids) != len(ids):
-            raise AblateError("with_ids must have the same length as ids")
-    targets = {}
-    for i, row in enumerate(ids):
-        targets.setdefault(row, None if with_ids is None else with_ids[i])
-    unique = list(targets)
-    swaps = None if with_ids is None else [targets[r] for r in unique]
-    with _locked(copy):
-        _recover_locked(source, copy)
-        _, t = _check_copy(source, copy)
-        with _replaced(source, copy, t, unique, swaps):
+    if with_ids is not None and len(with_ids) != len(ids):
+        raise AblateError("with_ids must have the same length as ids")
+    new = {}  # for a repeated row the first replacement wins
+    for i, w in zip(ids, ids if with_ids is None else source._validate_ids(with_ids).tolist()):
+        new.setdefault(i, w)
+    with _open_copy(source, copy) as c:
+        c.recover()
+        c.check(list(new))
+        with c.replaced(list(new), None if with_ids is None else list(new.values())):
             yield
 
 
 class Runner:
     def __init__(self, server: str, model: str, copy: str, extra_args=()):
+        if "," in copy:
+            raise AblateError("llama-server cannot open a working copy with a comma in its path: choose another path")
         self.server, self.model, self.copy = server, model, copy
         self.extra_args = list(extra_args)
         self._proc = self._log = self._log_path = None
@@ -286,7 +263,8 @@ class Runner:
         fd, self._log_path = tempfile.mkstemp(prefix="misterx-llama-", suffix=".log")
         os.close(fd)
         self._log = open(self._log_path, "wb")
-        cmd = [self.server, "-m", self.model, "--ple", self.copy, "--host", "127.0.0.1", "--port", str(self.port), "-c", "4096", "-np", "1", *self.extra_args]
+        cmd = [self.server, "-m", self.model, "--ple", self.copy, "--host", "127.0.0.1", "--port", str(self.port)]
+        cmd += ["-c", "4096", "-np", "1", *self.extra_args]
         try:
             self._proc = subprocess.Popen(cmd, stdout=self._log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL)
         except OSError as exc:
@@ -398,25 +376,23 @@ def turn_off(source, tok, runner, text) -> dict:
         for k in range(rows.shape[1]):
             swap_map.setdefault(int(rows[i, k]), int(swap_rows[i % len(swap_ids), k]))
     all_ids = list(swap_map)
-    copy = runner.copy
-    with _locked(copy):
-        _recover_locked(source, copy)
-        _, t = _check_copy(source, copy)
+    with _open_copy(source, runner.copy) as copy:
+        copy.recover()
+        copy.check(all_ids)
         raw_before = runner.next_token(ids)
-        with _replaced(source, copy, t, all_ids, None):
+        with copy.replaced(all_ids):
             raw_after = runner.next_token(ids)
         if raw_before == raw_after:
             raise AblateError(
                 "the answer is exactly the same with the rows off: llama-server does not see the changes to the copy, "
                 "probably because it loaded the table into memory; try again with `-- --lazy-mode on` at the end"
             )
-        with _replaced(source, copy, t, all_ids, [swap_map[r] for r in all_ids]):
+        with copy.replaced(all_ids, list(swap_map.values())):
             swapped = _top(runner.next_token(ids))
         top_id = raw_before[0][0]
         per_token = []
-        for i in range(len(ids)):
-            token_rows = list(dict.fromkeys(int(r) for r in rows[i]))
-            with _replaced(source, copy, t, token_rows, None):
+        for row in rows:
+            with copy.replaced(np.unique(row).tolist()):
                 raw = runner.next_token(ids)
             p = next((p for j, _, p in raw if j == top_id), None)
             per_token.append({"p": round(raw[-1][2] if p is None else p, 5), "is_upper_bound": p is None})

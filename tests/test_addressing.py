@@ -51,3 +51,44 @@ def test_deepseek():
     for c in load("deepseek")["cases"]:
         got = [xor_rows([m[t] for t in c["tokens"]], lay[i]).tolist() for i in (1, 14)]
         assert [list(x) for x in zip(*got)] == c["rows"]
+
+
+def test_deepseek_from_reduced_ids():
+    reduced = load("deepseek_reduced")
+    lay = deepseek_layouts(DS_CONFIG, pad=reduced["pad"])
+    for ids, c in zip(reduced["cases"], load("deepseek")["cases"], strict=True):
+        got = [xor_rows(ids, lay[i]).tolist() for i in (1, 14)]
+        assert [list(x) for x in zip(*got)] == c["rows"]
+
+
+def test_compressed_map_joins_case_accents_and_spaces():
+    from tokenizers import models
+
+    words = ["the", "The", " THE", "th\u00e9", "\u2003the\t", "tea", " ", "  ", ""]
+    m = compressed_map(Tokenizer(models.WordLevel({w: i for i, w in enumerate(words)}, unk_token="the")))
+    assert m == [0, 0, 0, 0, 0, 1, 2, 2, 3]
+
+
+def by_hand(tokens, multipliers, sizes, heads, filler):
+    """The rules of docs/formats.md, one token at a time. `filler` is both padding and end of text."""
+    out = []
+    for p in range(len(tokens)):
+        context = [tokens[p]]
+        for back in range(1, len(multipliers)):
+            ended = filler in context[1:]
+            context.append(filler if ended or p - back < 0 else tokens[p - back])
+        row = []
+        for h, size in enumerate(sizes):
+            value = 0
+            for t, k in list(zip(context, multipliers))[: h // heads + 2]:
+                value ^= t * k % 2**64
+            row.append(value % size + sum(sizes[:h]))
+        out.append(row)
+    return out
+
+
+def test_local_table_with_short_contexts_and_end_of_text(tiny_source):
+    from conftest import EOS, PRIMES
+
+    tokens = [5, 9, EOS, 7, 8, 3, EOS, EOS, 4]
+    assert tiny_source.rows(tokens).tolist() == by_hand(tokens, [3, 5, 7], PRIMES, 8, EOS)

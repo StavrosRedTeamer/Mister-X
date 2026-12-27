@@ -1,3 +1,5 @@
+import os
+import random
 from pathlib import Path
 
 import gguf
@@ -97,3 +99,61 @@ def test_wrong_ngram_size(tiny_gguf):
     Path(tiny_gguf.path).write_bytes(raw)
     with pytest.raises(TableError, match="ngram_size"):
         open_table(tiny_gguf.path)
+
+
+def _edit(path, key: bytes, new: bytes, skip=4):
+    raw = bytearray(Path(path).read_bytes())
+    at = raw.index(key) + len(key) + skip
+    raw[at : at + len(new)] = new
+    Path(path).write_bytes(raw)
+
+
+def test_table_cut_short(tiny_gguf):
+    os.truncate(tiny_gguf.path, os.path.getsize(tiny_gguf.path) - 32)
+    with pytest.raises(TableError, match="truncated"):
+        open_table(tiny_gguf.path)
+
+
+def test_offsets_not_cumulative(tiny_gguf):
+    _edit(tiny_gguf.path, b"qwen4exp.ple.head_offsets", (1).to_bytes(8, "little"), skip=4 + 12 + 8)
+    with pytest.raises(TableError, match="not cumulative"):
+        open_table(tiny_gguf.path)
+
+
+@pytest.mark.parametrize("width", [2**31, 2**40, 2**60])
+def test_huge_row_width_allocates_nothing(tiny_gguf, monkeypatch, width):
+    monkeypatch.setattr("misterx.table.dequantize", lambda *a: pytest.fail("decoded before checking the size"))
+    _edit(tiny_gguf.path, b"per_layer_token_embd.weight", width.to_bytes(8, "little"))
+    with pytest.raises(TableError, match="truncated"):
+        open_table(tiny_gguf.path)
+
+
+def test_split_model(tmp_path):
+    from conftest import _add_ple, _finish
+
+    first = gguf.GGUFWriter(str(tmp_path / "1.gguf"), "qwen4exp")
+    _add_ple(first)
+    first.add_uint16("split.count", 3)
+    first.add_tensor("other.weight", np.zeros((4, 8), dtype=np.float32))
+    second = gguf.GGUFWriter(str(tmp_path / "3.gguf"), "")
+    second.kv_data[0].clear()
+    second.add_uint16("split.count", 3)
+    second.add_tensor("per_layer_token_embd.weight", np.zeros((4, 8), dtype=np.float32))
+    for name, w in (("1.gguf", first), ("3.gguf", second)):
+        with pytest.raises(TableError, match="llama-gguf-split --merge"):
+            open_table(_finish(w, tmp_path / name))
+
+
+def test_random_damage_gives_a_clear_error(tiny_gguf):
+    good = Path(tiny_gguf.path).read_bytes()
+    end = len(good) - tiny_gguf.data.nbytes
+    rng = random.Random(0)
+    for _ in range(1500):
+        raw = bytearray(good)
+        for _ in range(rng.randint(1, 4)):
+            raw[rng.randrange(4, end)] = rng.choice([0, 1, 8, 9, 127, 255, rng.randrange(256)])
+        Path(tiny_gguf.path).write_bytes(raw)
+        try:
+            open_table(tiny_gguf.path).rows([1, 2, 1024, 3])
+        except TableError:
+            pass

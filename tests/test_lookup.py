@@ -121,3 +121,38 @@ def test_cli_closed_pipe_no_traceback(tiny_gguf, tiny_tok_file):
     r = subprocess.run(cmd, shell=True, capture_output=True, text=True)
     assert "Traceback" not in r.stderr
     assert r.returncode == 0
+
+
+def test_text_and_model_that_cannot_be_checked(tiny_source, tiny_tok, tiny_tok_file):
+    with pytest.raises(ValueError, match="UTF-8"):
+        inspect_text(tiny_source, tiny_tok, "a \udcff")
+    tiny_source.vocab = tiny_source.vocab_size = None
+    with pytest.raises(ValueError, match="no vocabulary"):
+        load_tokenizer(tiny_tok_file, tiny_source)
+
+
+def test_nan_becomes_null(tiny_source, tiny_tok, monkeypatch):
+    monkeypatch.setattr(tiny_source, "values", lambda ids: np.full((len(ids), 8), np.nan, dtype=np.float32))
+    out = inspect_text(tiny_source, tiny_tok, "a")
+    assert json.dumps(out, allow_nan=False) and out[0]["reads"][0]["norm"] is None
+
+
+def test_cli_messages(tiny_gguf, tiny_tok_file, capsys, monkeypatch):
+    from misterx import cli
+
+    assert cli.main(["rows", "hf:owner/name", "--tokenizer", tiny_tok_file, "a"]) == 1
+    assert "only for local files" in capsys.readouterr().err
+    assert cli.main(["ui", tiny_gguf.path, "--tokenizer", tiny_tok_file, "--port", "99999"]) == 1
+    assert "--port" in capsys.readouterr().err
+    monkeypatch.setattr(cli, "_open", lambda model: 1 / 0)
+    assert cli.main(["info", "x"]) == 1
+    err = capsys.readouterr().err
+    assert "unexpected error" in err and "Traceback" not in err
+
+
+def test_info_hides_terminal_codes(tiny_source, capsys):
+    from misterx import cli
+
+    tiny_source.name = "bad\x1b[31mname"
+    cli._print_info(tiny_source)
+    assert "\x1b" not in capsys.readouterr().out

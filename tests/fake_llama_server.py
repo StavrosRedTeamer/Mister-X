@@ -87,7 +87,10 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         length = int(self.headers.get("Content-Length", "0"))
-        self.rfile.read(length)
+        asked = json.loads(self.rfile.read(length))
+        expected = {"n_predict": 1, "n_probs": 100, "cache_prompt": False, "temperature": 0}
+        if {k: asked.get(k) for k in expected} != expected:
+            return self.send_json(400, {"error": {"message": f"unexpected request {asked}"}})
         if MODE == "error":
             return self.send_json(500, {"error": {"message": "boom from fake server"}})
         if MODE == "slow":
@@ -116,6 +119,8 @@ def main():
     if PIDFILE:
         with open(PIDFILE, "w") as f:
             f.write(str(os.getpid()))
+        with open(os.path.splitext(PIDFILE)[0] + ".args", "w") as f:
+            f.write(" ".join(sys.argv[1:]))
     if MODE == "exit":
         print("error: unknown argument: --ple", file=sys.stderr, flush=True)
         sys.exit(2)

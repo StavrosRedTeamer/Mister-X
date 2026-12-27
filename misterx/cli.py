@@ -27,22 +27,6 @@ def _model_info(source: Source) -> dict:
     }
 
 
-def _format_ngrams(slots) -> str:
-    values = sorted({s.ngram for s in slots})
-    if not values:
-        return "-"
-    parts: list[str] = []
-    start = prev = values[0]
-    for v in values[1:]:
-        if v == prev + 1:
-            prev = v
-            continue
-        parts.append(str(start) if start == prev else f"{start}-{prev}")
-        start = prev = v
-    parts.append(str(start) if start == prev else f"{start}-{prev}")
-    return ", ".join(parts)
-
-
 def _format_layers(slots) -> str:
     layers = sorted({s.layer for s in slots if s.layer is not None})
     if not layers:
@@ -51,11 +35,12 @@ def _format_layers(slots) -> str:
 
 
 def _print_info(source: Source) -> None:
+    ngrams = [s.ngram for s in source.slots]
     rows = [
-        ("Name", source.name),
+        ("Name", "".join(c if c.isprintable() else "?" for c in source.name)),
         ("Family", source.family),
         ("Layers", _format_layers(source.slots)),
-        ("N-grams", _format_ngrams(source.slots)),
+        ("N-grams", f"{min(ngrams)}-{max(ngrams)}"),
         ("Rows", str(source.n_rows)),
         ("Row width", str(source.row_dim)),
         ("Type", source.qtype),
@@ -76,9 +61,12 @@ def _open(model: str) -> Source:
 
 
 def _open_with_tokenizer(args):
-    if args.model.startswith("hf:") and getattr(args, "copy", None):
+    remote = args.model.startswith("hf:")
+    if remote and getattr(args, "copy", None):
         raise ValueError("turning the memory off needs the whole model on this computer: pass a local GGUF file")
-    if not args.tokenizer and not args.model.startswith("hf:"):
+    if remote and args.tokenizer:  # it could not be checked, and a wrong one points to wrong rows
+        raise ValueError("--tokenizer is only for local files: for hf: models the right one is downloaded")
+    if not remote and not args.tokenizer:
         raise ValueError("--tokenizer is required for local models: pass the tokenizer.json of the original model")
     source = _open(args.model)
     return source, load_tokenizer(args.tokenizer or remote_tokenizer(source.name, source.revision), source)
@@ -92,11 +80,16 @@ def _print_rows(tokens: list[dict]) -> None:
             where = "input" if layer is None else f"layer {layer}"
             print(f"  {where}, reads {''.join(group[0]['tokens'])!r}")
             print("    row   " + " ".join(f"{r['row']:>10}" for r in group))
-            print("    norm  " + " ".join(f"{r['norm']:>10.4g}" for r in group))
+            print("    norm  " + " ".join(f"{'-' if r['norm'] is None else format(r['norm'], '.4g'):>10}" for r in group))
 
 
-def _sigterm(signum, frame):
-    raise SystemExit(128 + signum)
+def _exit_cleanly_when_stopped() -> None:
+    def stop(signum, frame):
+        raise SystemExit(128 + signum)
+
+    for name in ("SIGTERM", "SIGHUP"):  # Windows has no SIGHUP
+        if hasattr(signal, name):
+            signal.signal(getattr(signal, name), stop)
 
 
 def _print_off(off: dict, tokens: list[dict]) -> None:
@@ -137,7 +130,7 @@ def _parser() -> argparse.ArgumentParser:
         p = sub.add_parser(name, help=help)
         p.add_argument("model", help="GGUF file, or hf:owner/name[@revision] to read single rows from Hugging Face")
         if tokenizer:
-            p.add_argument("--tokenizer", metavar="FILE", help="tokenizer.json of the model (needed for local files)")
+            p.add_argument("--tokenizer", metavar="FILE", help="tokenizer.json of the model, for local files")
         if text:
             p.add_argument("--json", action="store_true", help="print JSON")
             p.add_argument("text", help="the sentence")
@@ -180,7 +173,7 @@ def main(argv: list[str] | None = None) -> int:
             else:
                 _print_rows(tokens)
         elif args.command == "off":
-            signal.signal(signal.SIGTERM, _sigterm)
+            _exit_cleanly_when_stopped()
             source, tok = _open_with_tokenizer(args)
             tokens = inspect_text(source, tok, args.text)
             turn_off = _turn_off(source, tok, args, server_options)
@@ -193,9 +186,11 @@ def main(argv: list[str] | None = None) -> int:
             else:
                 _print_off(off, tokens)
         elif args.command == "ui":
+            if not 0 <= args.port <= 65535:
+                raise ValueError(f"--port {args.port} is not between 0 and 65535")
             if bool(args.copy) != bool(args.server):
                 raise ValueError("--copy and --server go together: both are needed to turn the memory off")
-            signal.signal(signal.SIGTERM, _sigterm)
+            _exit_cleanly_when_stopped()
             source, tok = _open_with_tokenizer(args)
             turn_off = _turn_off(source, tok, args, server_options) if args.copy else None
             info = {**_model_info(source), "can_turn_off": turn_off is not None}
@@ -212,6 +207,9 @@ def main(argv: list[str] | None = None) -> int:
         return 130
     except (ValueError, OSError) as exc:
         print(f"misterx: {exc}", file=sys.stderr)
+        return 1
+    except Exception as exc:  # a damaged file nobody thought of: one line is more useful than a traceback
+        print(f"misterx: unexpected error, please report it: {type(exc).__name__}: {exc}", file=sys.stderr)
         return 1
     return 0
 
