@@ -119,3 +119,47 @@ def tiny_tok(tiny_tok_file, tiny_source):
 @pytest.fixture
 def other_tok_file(tmp_path):
     return _write_wordlevel(tmp_path / "other_tokenizer.json", {"<unk>": 0, "a": 1, "b": 2, "z": 3})
+
+
+@pytest.fixture
+def tiny_gguf_other(tmp_path):
+    path = tmp_path / "other.gguf"
+    w = gguf.GGUFWriter(str(path), "qwen4exp")
+    w.add_name("other-qwen")
+    w.add_embedding_length_per_layer_input(8)
+    _add_ple(w)
+    w.add_key_value("tokenizer.ggml.tokens", ["<unk>", "a", "b", "c"], VT.ARRAY, VT.STRING)
+    data = np.arange(N_ROWS * 8, dtype=np.float32).reshape(N_ROWS, 8) + 10000.0
+    w.add_tensor("per_layer_token_embd.weight", data)
+    _finish(w, path)
+    return SimpleNamespace(path=str(path), data=data)
+
+
+@pytest.fixture
+def gguf_full_model(tmp_path):
+    path = tmp_path / "full.gguf"
+    w = gguf.GGUFWriter(str(path), "qwen4exp")
+    w.add_name("full-model")
+    w.add_embedding_length_per_layer_input(8)
+    _add_ple(w)
+    w.add_key_value("tokenizer.ggml.tokens", ["<unk>", "a", "b", "c"], VT.ARRAY, VT.STRING)
+    data = np.arange(N_ROWS * 8, dtype=np.float32).reshape(N_ROWS, 8)
+    w.add_tensor("per_layer_token_embd.weight", data)
+    w.add_tensor("blk.0.attn_q.weight", np.zeros((4, 8), dtype=np.float32))
+    return _finish(w, path)
+
+
+@pytest.fixture
+def fake_server():
+    path = Path(__file__).parent / "fake_llama_server.py"
+    path.chmod(path.stat().st_mode | 0o111)
+    return str(path)
+
+
+@pytest.fixture
+def tiny_copy(tiny_source, tmp_path):
+    from misterx.ablate import make_copy
+
+    path = str(tmp_path / "copy.gguf")
+    make_copy(tiny_source, path)
+    return path
