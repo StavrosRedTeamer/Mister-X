@@ -1,8 +1,13 @@
 import json
 import os
+import re
+import signal
 import subprocess
 import sys
+import threading
 import time
+import urllib.error
+import urllib.request
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -418,3 +423,76 @@ def test_tiny_effect_is_reported_not_refused(tiny_source, tiny_tok, tiny_copy):
     runner = SimpleNamespace(copy=tiny_copy, next_token=lambda ids: next(answers))
     off = turn_off(tiny_source, tiny_tok, runner, "a b c")
     assert off["before"] == off["after"] == [["x", 0.5]]
+
+
+def test_cli_ui_with_real_engine(tiny_gguf, tiny_tok_file, tiny_copy, fake_server, fake_env):
+    before = Path(tiny_copy).read_bytes()
+    proc = subprocess.Popen(
+        [sys.executable, "-m", "misterx.cli", "ui", tiny_gguf.path, "--tokenizer", tiny_tok_file,
+         "--copy", tiny_copy, "--server", fake_server, "--no-browser"],
+        stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+    )  # fmt: skip
+    try:
+        url = re.search(r"http://\S+/", proc.stdout.readline())[0]
+
+        def call(path, text=None):
+            body = None if text is None else json.dumps({"text": text}).encode()
+            request = urllib.request.Request(url + path, body, {"Content-Type": "application/json"})
+            with urllib.request.urlopen(request, timeout=20) as r:
+                return json.load(r)
+
+        assert call("api/info")["model"]["can_turn_off"] is True
+        assert len(call("api/rows", "a b c")["tokens"]) == 3
+        assert not fake_env.exists()  # the model is loaded only when it is needed
+        with pytest.raises(urllib.error.HTTPError) as e:
+            call("api/off", " ".join("a" * 33))
+        assert e.value.code == 400 and b"at most 32" in e.value.read()
+        assert not fake_env.exists()
+        first = call("api/off", "a b c")["off"]
+        pid = int(fake_env.read_text())
+        assert len(first["per_token"]) == 3 and call("api/off", "a b c")["off"] == first
+        assert int(fake_env.read_text()) == pid  # the same server answers again
+        os.kill(pid, signal.SIGKILL)
+        time.sleep(0.2)
+        assert call("api/off", "a b c")["off"] == first  # a dead server is started again
+        pid = int(fake_env.read_text())
+        proc.send_signal(signal.SIGINT)
+        assert proc.wait(timeout=10) == 0
+    finally:
+        proc.kill()
+        proc.communicate()
+    assert not _alive(pid)
+    assert Path(tiny_copy).read_bytes() == before
+
+
+def test_cli_ui_without_server_cannot_turn_off(tiny_gguf, tiny_tok_file, monkeypatch):
+    from misterx import cli
+
+    seen = {}
+    monkeypatch.setattr(cli, "serve", lambda info, rows, off, port, open_browser: seen.update(info=info(), off=off))
+    assert cli.main(["ui", tiny_gguf.path, "--tokenizer", tiny_tok_file]) == 0
+    assert seen["info"]["can_turn_off"] is False and seen["off"] is None
+    assert cli.main(["ui", tiny_gguf.path, "--tokenizer", tiny_tok_file, "--copy", "x.gguf"]) == 1
+
+
+def test_closing_during_a_run_restores_the_copy(tiny_source, tiny_tok, tiny_gguf, tiny_copy, fake_server, fake_env):
+    before = Path(tiny_copy).read_bytes()
+    off = ablate.TurnOff(tiny_source, tiny_tok, Runner(fake_server, tiny_gguf.path, tiny_copy))
+    off("a b c")
+    errors = []
+
+    def many():
+        try:
+            while True:
+                off("a b c")
+        except ValueError as e:
+            errors.append(e)
+
+    thread = threading.Thread(target=many)
+    thread.start()
+    time.sleep(0.2)
+    off.close()
+    thread.join(timeout=10)
+    assert errors and not thread.is_alive()
+    assert Path(tiny_copy).read_bytes() == before and not os.path.exists(tiny_copy + ".off.json")
+    assert not _alive(int(fake_env.read_text()))

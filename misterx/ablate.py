@@ -10,6 +10,7 @@ import socket
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -298,6 +299,10 @@ class Runner:
             raise
         return self
 
+    @property
+    def running(self) -> bool:
+        return self._proc is not None and self._proc.poll() is None
+
     def __exit__(self, *exc):
         self.stop()
 
@@ -319,14 +324,15 @@ class Runner:
             self._log_path = None
 
     def _wait_ready(self):
+        proc, log_path = self._proc, self._log_path  # `stop` may run in another thread
         start, last = time.monotonic(), 0.0
         url = f"http://127.0.0.1:{self.port}/health"
         print(f"misterx: waiting for llama-server on 127.0.0.1:{self.port}...", file=sys.stderr, flush=True)
         while True:
-            code = self._proc.poll()
+            code = proc.poll()
             if code is not None:
                 try:
-                    with open(self._log_path, "rb") as f:
+                    with open(log_path, "rb") as f:
                         text = f.read().decode("utf-8", "replace")
                 except OSError:
                     text = ""
@@ -375,10 +381,15 @@ def _top(raw):
     return [[token, round(p, 5)] for _, token, p in raw[:TOP]]
 
 
-def turn_off(source, tok, runner, text) -> dict:
+def _sentence(tok, text) -> list[int]:
     ids = encode(tok, text)
     if len(ids) > MAX_TOKENS:
         raise AblateError(f"the sentence has {len(ids)} tokens: at most {MAX_TOKENS} are allowed")
+    return ids
+
+
+def turn_off(source, tok, runner, text) -> dict:
+    ids = _sentence(tok, text)
     rows = source.rows(ids)
     swap_ids = encode(tok, SWAP_TEXT)
     swap_rows = source.rows(swap_ids)
@@ -416,3 +427,28 @@ def turn_off(source, tok, runner, text) -> dict:
         "per_token": per_token,
         "swap_text": SWAP_TEXT,
     }
+
+
+class TurnOff:
+    """`turn_off` with a server that starts at the first use and stays on until `close`."""
+
+    def __init__(self, source, tok, runner: Runner):
+        self.source, self.tok, self.runner = source, tok, runner
+        self._lock = threading.Lock()
+        self._closed = False
+
+    def __call__(self, text) -> dict:
+        _sentence(self.tok, text)  # before the model loads, which can take minutes
+        with self._lock:
+            if self._closed:
+                raise AblateError("Mister-X is closing")
+            if not self.runner.running:
+                self.runner.stop()
+                self.runner.__enter__()
+            return turn_off(self.source, self.tok, self.runner, text)
+
+    def close(self) -> None:
+        self._closed = True
+        self.runner.stop()  # makes a run in progress fail, so that it puts its rows back
+        with self._lock:
+            self.runner.stop()

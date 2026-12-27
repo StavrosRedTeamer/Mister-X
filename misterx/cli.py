@@ -5,12 +5,14 @@ import json
 import os
 import signal
 import sys
+from functools import partial
 from itertools import groupby
 
-from .ablate import Runner, make_copy, recover, turn_off
+from .ablate import Runner, TurnOff, make_copy, recover
 from .lookup import inspect_text, load_tokenizer
 from .remote import open_remote, remote_tokenizer
 from .table import Source, open_table
+from .ui import serve
 
 
 def _model_info(source: Source) -> dict:
@@ -74,6 +76,8 @@ def _open(model: str) -> Source:
 
 
 def _open_with_tokenizer(args):
+    if args.model.startswith("hf:") and getattr(args, "copy", None):
+        raise ValueError("turning the memory off needs the whole model on this computer: pass a local GGUF file")
     if not args.tokenizer and not args.model.startswith("hf:"):
         raise ValueError("--tokenizer is required for local models: pass the tokenizer.json of the original model")
     source = _open(args.model)
@@ -114,29 +118,52 @@ def _print_off(off: dict, tokens: list[dict]) -> None:
         print(f"{token['text']!r}: {mark}{result['p']:.5f}")
 
 
-def main(argv: list[str] | None = None) -> int:
-    raw = list(sys.argv[1:] if argv is None else argv)
-    extra: list[str] = []
-    if raw and raw[0] == "off" and "--" in raw:
-        cut = raw.index("--")
-        raw, extra = raw[:cut], raw[cut + 1 :]
+def _turn_off(source, tok, args, server_options: list[str]) -> TurnOff:
+    """Check or create the working copy, then return the function that turns rows off."""
+    if not os.path.exists(args.copy):
+        print(f"misterx: creating the working copy {args.copy} ({source.size_bytes / 1e9:.2f} GB)", file=sys.stderr, flush=True)
+        make_copy(source, args.copy)
+    restored = recover(source, args.copy)
+    if restored:
+        print(f"misterx: put back {restored} rows left off by an interrupted run", file=sys.stderr, flush=True)
+    return TurnOff(source, tok, Runner(args.server, args.model, args.copy, server_options))
+
+
+def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="misterx", description="Look inside an LLM's n-gram memory.")
     sub = parser.add_subparsers(dest="command", required=True)
-    info = sub.add_parser("info", help="show model and n-gram table details")
-    info.add_argument("model", help="local GGUF model file or hf:owner/name[@revision]")
-    info.add_argument("--json", action="store_true", help="print JSON")
-    rows = sub.add_parser("rows", help="show the table rows read by each token")
-    rows.add_argument("model", help="local GGUF model file or hf:owner/name[@revision]")
-    rows.add_argument("--tokenizer", metavar="FILE", help="tokenizer.json file")
-    rows.add_argument("--json", action="store_true", help="print JSON")
-    rows.add_argument("text", help="text to inspect")
-    off = sub.add_parser("off", help="turn table rows off on a working copy and compare the next word")
-    off.add_argument("model", help="local GGUF model file")
-    off.add_argument("--tokenizer", metavar="FILE", help="tokenizer.json file")
-    off.add_argument("--copy", metavar="FILE", required=True, help="working copy of the table (created if missing)")
-    off.add_argument("--server", metavar="PATH", required=True, help="llama-server executable (llama.cpp b12233 or newer)")
-    off.add_argument("--json", action="store_true", help="print JSON")
-    off.add_argument("text", help="text to inspect")
+
+    def command(name: str, help: str, *, text: bool = False, tokenizer: bool = True) -> argparse.ArgumentParser:
+        p = sub.add_parser(name, help=help)
+        p.add_argument("model", help="GGUF file, or hf:owner/name[@revision] to read single rows from Hugging Face")
+        if tokenizer:
+            p.add_argument("--tokenizer", metavar="FILE", help="tokenizer.json of the model (needed for local files)")
+        if text:
+            p.add_argument("--json", action="store_true", help="print JSON")
+            p.add_argument("text", help="the sentence")
+        return p
+
+    command("info", "describe the table of a model", tokenizer=False).add_argument("--json", action="store_true", help="print JSON")
+    command("rows", "show the rows each token reads", text=True)
+    more = "Options after -- go to llama-server, for example: -- -ngl 99 -cmoe"
+    off = command("off", "turn the rows of a sentence off and compare the next word", text=True)
+    ui = command("ui", "open the local web page")
+    for p in (off, ui):
+        p.epilog = more
+        p.add_argument("--copy", metavar="FILE", required=p is off, help="working copy of the table, created if missing")
+        p.add_argument("--server", metavar="PATH", required=p is off, help="llama-server program, b12233 or newer")
+    ui.add_argument("--port", type=int, default=0, help="default: a free port")
+    ui.add_argument("--no-browser", action="store_true", help="only print the address")
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    raw = list(sys.argv[1:] if argv is None else argv)
+    server_options: list[str] = []
+    if raw[:1] in (["off"], ["ui"]) and "--" in raw:
+        cut = raw.index("--")
+        raw, server_options = raw[:cut], raw[cut + 1 :]
+    parser = _parser()
     args = parser.parse_args(raw)
     try:
         if args.command == "info":
@@ -153,44 +180,30 @@ def main(argv: list[str] | None = None) -> int:
             else:
                 _print_rows(tokens)
         elif args.command == "off":
-            if args.model.startswith("hf:"):
-                raise ValueError("turning the memory off needs the whole model on this computer: pass a local GGUF file")
             signal.signal(signal.SIGTERM, _sigterm)
             source, tok = _open_with_tokenizer(args)
-            if not source.can_turn_off:
-                raise ValueError(
-                    f"the table type {source.qtype} cannot be turned off: use F32, F16, BF16, Q8_0 or IQ4_NL"
-                )
-            if not os.path.exists(args.copy):
-                size = source.size_bytes / 1e9
-                print(
-                    f"misterx: creating the working copy at {args.copy} ({size:.2f} GB)",
-                    file=sys.stderr,
-                    flush=True,
-                )
-                make_copy(source, args.copy)
-            restored = recover(source, args.copy)
-            if restored:
-                print(
-                    f"misterx: restored {restored} rows left off by an interrupted run",
-                    file=sys.stderr,
-                    flush=True,
-                )
             tokens = inspect_text(source, tok, args.text)
-            if len(tokens) > 32:
-                raise ValueError(f"the sentence has {len(tokens)} tokens: at most 32 are allowed")
-            with Runner(args.server, args.model, args.copy, extra) as runner:
-                off_result = turn_off(source, tok, runner, args.text)
+            turn_off = _turn_off(source, tok, args, server_options)
+            try:
+                off = turn_off(args.text)
+            finally:
+                turn_off.close()
             if args.json:
-                print(
-                    json.dumps(
-                        {"model": _model_info(source), "tokens": tokens, "off": off_result},
-                        indent=1,
-                        ensure_ascii=False,
-                    )
-                )
+                print(json.dumps({"model": _model_info(source), "tokens": tokens, "off": off}, indent=1, ensure_ascii=False))
             else:
-                _print_off(off_result, tokens)
+                _print_off(off, tokens)
+        elif args.command == "ui":
+            if bool(args.copy) != bool(args.server):
+                raise ValueError("--copy and --server go together: both are needed to turn the memory off")
+            signal.signal(signal.SIGTERM, _sigterm)
+            source, tok = _open_with_tokenizer(args)
+            turn_off = _turn_off(source, tok, args, server_options) if args.copy else None
+            info = {**_model_info(source), "can_turn_off": turn_off is not None}
+            try:
+                serve(lambda: info, partial(inspect_text, source, tok), turn_off, args.port, open_browser=not args.no_browser)
+            finally:
+                if turn_off:
+                    turn_off.close()
         sys.stdout.flush()  # a closed pipe must show up here, not while Python exits
     except BrokenPipeError:
         os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
