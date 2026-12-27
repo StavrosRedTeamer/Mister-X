@@ -1,0 +1,88 @@
+from pathlib import Path
+from types import SimpleNamespace
+
+import gguf
+import numpy as np
+import pytest
+from gguf.constants import GGUFValueType as VT
+
+PRIMES = [2, 3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37, 41, 43, 47, 53]
+N_ROWS = 384
+EOS = 1024
+
+
+def _add_ple(w, sizes=PRIMES, offsets=None):
+    if offsets is None:
+        offsets = []
+        cur = 0
+        for s in sizes:
+            offsets.append(cur)
+            cur += s
+    w.add_key_value("qwen4exp.ple.layers", [1], VT.ARRAY, VT.INT32)
+    w.add_uint32("qwen4exp.ple.ngram_size", 3)
+    w.add_uint32("qwen4exp.ple.heads_per_ngram", 8)
+    w.add_uint32("qwen4exp.ple.eos_token_id", EOS)
+    w.add_key_value("qwen4exp.ple.layer_multipliers", [3, 5, 7], VT.ARRAY, VT.INT64)
+    w.add_key_value("qwen4exp.ple.head_offsets", offsets, VT.ARRAY, VT.UINT64)
+    w.add_key_value("qwen4exp.ple.head_vocab_sizes", list(sizes), VT.ARRAY, VT.UINT64)
+
+
+def _finish(w, path):
+    w.write_header_to_file()
+    w.write_kv_data_to_file()
+    w.write_tensors_to_file()
+    w.close()
+    return str(path)
+
+
+@pytest.fixture
+def tiny_gguf(tmp_path):
+    path = tmp_path / "tiny.gguf"
+    w = gguf.GGUFWriter(str(path), "qwen4exp")
+    w.add_name("tiny-qwen")
+    w.add_embedding_length_per_layer_input(8)
+    _add_ple(w)
+    w.add_key_value("tokenizer.ggml.tokens", ["<unk>", "a", "b", "c"], VT.ARRAY, VT.STRING)
+    data = np.arange(N_ROWS * 8, dtype=np.float32).reshape(N_ROWS, 8)
+    w.add_tensor("per_layer_token_embd.weight", data)
+    _finish(w, path)
+    return SimpleNamespace(path=str(path), data=data)
+
+
+@pytest.fixture
+def gguf_without_table(tmp_path):
+    path = tmp_path / "no_table.gguf"
+    w = gguf.GGUFWriter(str(path), "llama")
+    w.add_name("llama-like")
+    w.add_tensor("token_embd.weight", np.zeros((4, 8), dtype=np.float32))
+    return _finish(w, path)
+
+
+@pytest.fixture
+def gguf_metadata_only(tmp_path):
+    path = tmp_path / "meta_only.gguf"
+    w = gguf.GGUFWriter(str(path), "qwen4exp")
+    w.add_name("meta-only")
+    _add_ple(w)
+    w.add_tensor("other.weight", np.zeros((4, 8), dtype=np.float32))
+    return _finish(w, path)
+
+
+@pytest.fixture
+def gguf_table_wrong_arch(tmp_path):
+    path = tmp_path / "wrong_arch.gguf"
+    w = gguf.GGUFWriter(str(path), "llama")
+    w.add_name("wrong-arch")
+    _add_ple(w)
+    w.add_tensor("per_layer_token_embd.weight", np.zeros((N_ROWS, 8), dtype=np.float32))
+    return _finish(w, path)
+
+
+@pytest.fixture
+def gguf_offsets_beyond_rows(tmp_path):
+    path = tmp_path / "beyond.gguf"
+    w = gguf.GGUFWriter(str(path), "qwen4exp")
+    w.add_name("beyond")
+    _add_ple(w, offsets=[0, 2, 5, 10, 17, 28, 41, 58, 77, 100, 129, 160, 197, 238, 281, 328])
+    w.add_tensor("per_layer_token_embd.weight", np.zeros((10, 8), dtype=np.float32))
+    return _finish(w, path)
