@@ -11,6 +11,9 @@ In this run "Paris" was the first answer with 29%. With the rows of the sentence
 "The capital of France is *important*". One word did most of it: turning off only what **is** reads ("France is", "of France is")
 was enough to bring "Paris" down to 0.3%.
 
+**The wording matters a lot.** Asked as a full question ("Q: What is the capital of France? A: The capital is"), the same model still answers
+"Paris" with 85% when every row of the question is off. The fact is not only in the table: see [results](docs/results.md#same-facts-asked-as-a-question).
+
 ## Try it without downloading a model
 
 ```
@@ -70,6 +73,7 @@ The addressing rules are checked against vectors from the original code, or from
 
 - **Not "where the facts are".** On 20 sentences chosen before the run, turning the rows off changed the first answer in 6 facts out of 10
   and in 8 everyday sentences out of 10. The table matters for ordinary language at least as much as for facts.
+- **Not "the model forgot it".** With the fact asked as a full question, 7 right answers out of 10 stayed first with all the rows off.
 - **Off is not always worse.** Sometimes the original answer becomes *more* likely.
 - **It is not always one word.** In "Mount Everest is the highest mountain in the", turning off any single word leaves "world" above 95%.
   All of them together remove it ([picture](docs/img/everest-dark.png)).

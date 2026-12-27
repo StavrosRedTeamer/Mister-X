@@ -86,3 +86,30 @@ Chosen and written down before running. *Off*: rows at zero. *Swapped*: rows of 
 - In 4 facts and 1 everyday sentence the original answer became more likely with the rows off.
 - Zero is not a neutral value: the model never saw it in training. That is why the swapped column is there. The two agree on the overall picture, not on every sentence.
 - Twenty sentences and one quantized model: enough to show the tool works, not to draw general conclusions.
+
+## Same facts asked as a question
+
+Later the same day, with the question form, for example "Q: What is the capital of France?\nA: The capital is". Same model and options.
+Right answer: probability with the table as it is, and with every row the question reads at zero.
+
+| Fact | Normal | Off | First answer when off |
+|---|---|---|---|
+| Capital of France | 0.937 | 0.850 | `Paris` |
+| Capital of Italy | 0.981 | 0.753 | `Rome` |
+| Capital of Germany | 0.956 | 0.912 | `Berlin` |
+| Capital of Russia | 0.962 | 0.687 | `Moscow` |
+| Capital of Austria | 0.954 | 0.539 | `Vienna` |
+| Language of Brazil | 0.941 | 0.175 | `Brazilian` |
+| Language of Mexico | 0.929 | 0.018 | `N` |
+| Language of Russia | 0.899 | 0.789 | `Russian` |
+| Symbol of gold | 0.724 | 0.297 | `the` |
+| Symbol of iron | 0.823 | 0.580 | `Fe` |
+
+7 right answers out of 10 stay first. In the same session "The capital of France is" gave again `important` 0.719, with "Paris" out of the list.
+This check was added after seeing other results, not planned before.
+
+### Moving rows does not move the fact
+
+Ten pairs, with the pass mark (6 out of 10) written down before running: the rows that contain the subject (40 to 120 rows) got the contents of the rows of another
+subject, for example Japan over France. The other subject's answer came first in **0 pairs out of 10**, and the right answer stayed first in 10 out of 10.
+So existing rows do not carry the fact with them. This says nothing about writing newly computed values.
