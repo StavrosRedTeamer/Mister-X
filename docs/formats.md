@@ -12,8 +12,9 @@ then checked as described in [results.md](results.md).
 | Layers (counted from 0) | 1 | 1 | 1 and 14 | model input |
 | Published format | BF16, 128 parts | BF16, 128 parts | F8_E4M3 with F8_E8M0 scales | BF16, 12 tables |
 
-The address goes one way: from the last tokens to the rows. A row does not say which words lead to it, so no tool can
-list "the facts in the table".
+The address is computed from the last tokens to the rows. Over the whole table this does not lead back to words, so no tool can
+list "the facts in the table". When only a few rows are known to have changed, the tokens that read them can sometimes be found
+by trying the combinations; Mister-X has no command for that.
 
 ## Qwen 4 and Flash-Next
 `t0` is the current token, `t1` and `t2` the ones before it; arithmetic is modulo 2^64.

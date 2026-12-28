@@ -80,7 +80,8 @@ The addressing rules are checked against vectors from the original code, or from
 - **It is not always one word.** In "Mount Everest is the highest mountain in the", turning off any single word leaves "world" above 95%.
   All of them together remove it ([picture](docs/img/everest-dark.png)).
 - The size (norm) of a row does not say how important it is.
-- It cannot list the contents of the table: addresses go from words to rows, not back.
+- It cannot list the contents of the table: for the whole table, addresses do not lead back to words. When only a few rows differ
+  from the original, the words that read them can sometimes be searched for; Mister-X has no command for that.
 - Probabilities depend on the quantization and on which layers run on the GPU. Compare numbers of the same run only.
 - **Copying rows between real countries did not move the fact** (0 pairs out of 10, [results](docs/results.md#moving-rows-does-not-move-the-fact)).
   That is not a general rule: qwen4-ple-knowledge-injection (see Credits) reports that copying the rows inside a real name onto an invented one works.
