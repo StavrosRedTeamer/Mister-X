@@ -108,6 +108,14 @@ class _Server(ThreadingHTTPServer):
             super().handle_error(request, client_address)
 
 
+def check_port(port: int) -> None:
+    """Find out that the port is taken before the long work, not after."""
+    try:
+        make_server(None, None, None, port).server_close()
+    except OSError as e:
+        raise OSError(f"cannot use port {port}: {e.strerror or e}") from None
+
+
 def make_server(info, rows, off, port: int = 0) -> ThreadingHTTPServer:
     server = _Server(("127.0.0.1", port), _Handler)
     server.info, server.rows, server.off = info, rows, off

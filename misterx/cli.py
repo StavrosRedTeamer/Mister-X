@@ -17,12 +17,21 @@ from .diff import TooManyChanges, compare, find_words, join
 from .lookup import inspect_text, load_tokenizer
 from .remote import open_remote, remote_tokenizer
 from .table import Source, open_table
-from .ui import serve
+from .ui import check_port, serve
 
 
 # the tokenizer of the family; it is checked against the vocabulary of the model before use
 QWEN4 = ("Qwen/Qwen4-35B-A3B", "c93e56b88723044caa5fb44d752795e41f7a0cc8")
 MAX_WORDS = 40
+
+
+def _visible(text: str, keep: str = "") -> str:
+    """Names inside a file are chosen by whoever made it: what is not printable is written as an escape."""
+    return "".join(c if c.isprintable() or c in keep else json.dumps(c)[1:-1] for c in text)
+
+
+def _json(value) -> str:
+    return _visible(json.dumps(value, indent=1, ensure_ascii=False), keep="\n")
 
 
 def _model_info(source: Source) -> dict:
@@ -81,12 +90,12 @@ def _open_with_tokenizer(args):
         return source, load_tokenizer(remote_tokenizer(source.name, source.revision), source)
     if args.tokenizer:
         return source, load_tokenizer(args.tokenizer, source)
-    path = remote_tokenizer(*QWEN4)  # never a name read from the model file
-    print(f"misterx: using the tokenizer of {QWEN4[0]} ({path})", file=sys.stderr, flush=True)
     try:
+        path = remote_tokenizer(*QWEN4)  # never a name read from the model file
+        print(f"misterx: using the tokenizer of {QWEN4[0]} ({path})", file=sys.stderr, flush=True)
         return source, load_tokenizer(path, source)
     except ValueError as e:
-        raise ValueError(f"{e}; pass the right tokenizer.json with --tokenizer") from None
+        raise ValueError(f"{e}; you can pass the right tokenizer.json with --tokenizer") from None
 
 
 def _server(args) -> str:
@@ -189,8 +198,6 @@ def _turn_off(source, tok, args, server_options: list[str]) -> TurnOff:
 
 def _words(source, ids) -> tuple[list[dict], int]:
     """What the changed rows say, as text, and how many rows are left without an explanation."""
-    if source.vocab is None:
-        raise ValueError("the original file has no vocabulary: use the complete model file")
     found, explained = find_words(ids, source._layout, source.vocab_size)
     decoder, out = decoders.ByteLevel(), []
     for seq in join(found):
@@ -205,17 +212,28 @@ def _words(source, ids) -> tuple[list[dict], int]:
 def _diff(args) -> None:
     if any(m.startswith("hf:") for m in (args.model, args.modified)):
         raise ValueError("diff reads both files from start to end: pass two local GGUF files")
+    if args.save and os.path.lexists(args.save):
+        raise ValueError(f"{args.save} already exists: choose a new path or remove it")
     print("misterx: comparing the two files", file=sys.stderr, flush=True)
     d = compare(args.model, args.modified)
-    if args.save and d.ids.size:
-        d.save(args.save)
-    words, unexplained = [], None
-    if d.ids.size:
+    words, unexplained, why = [], None, ""
+    if d.ids.size and d.source.vocab is None:
+        why = "The original file has no vocabulary, so no words were looked for."
+    elif d.ids.size:
         print("misterx: looking for the words that read the changed rows (a minute or two)", file=sys.stderr, flush=True)
         try:
             words, unexplained = _words(d.source, d.ids)
         except TooManyChanges:
-            pass
+            why = "Too many rows changed to look for words: most matches would be chance. The table may just have been quantized again."
+    _print_diff(args, d, words, unexplained, why)
+    if args.save and d.ids.size:
+        d.save(args.save)
+        print(f"misterx: changed rows saved to {args.save}: `misterx edit save` can read them", file=sys.stderr)
+    elif args.save:
+        print("misterx: nothing to save", file=sys.stderr)
+
+
+def _print_diff(args, d, words: list[dict], unexplained: int | None, why: str) -> None:
     if args.json:
         out = {
             "changed_rows": len(d.ids),
@@ -226,28 +244,26 @@ def _diff(args) -> None:
             "changed_tensors": d.changed,
             "not_compared_tensors": d.not_compared,
         }
-        print(json.dumps(out, indent=1, ensure_ascii=False))
+        print(_json(out))
         return
     if not d.ids.size and not d.changed:
         print(f"No difference found in the {d.compared} tensors compared.")
     else:
         print(f"Memory table: {len(d.ids)} of {d.source.n_rows} rows changed")
-        print(f"Other tensors changed: {', '.join(d.changed) or 'none'}")
+        print(f"Other tensors changed: {', '.join(map(_visible, d.changed)) or 'none'}")
     if words:
         print("Words that read the changed rows (experimental):")
         for w in words[:MAX_WORDS]:
             print(f"  {w['text']!r}" + ("  (at the start of a text)" if w["at_start"] else ""))
         if len(words) > MAX_WORDS:
             print(f"  ... and {len(words) - MAX_WORDS} more (use --json to see all of them)")
-    if d.ids.size and unexplained is None:
-        print("Too many rows changed to look for words: most matches would be chance. The table may just have been quantized again.")
+    if why:
+        print(why)
     elif unexplained:
         print(f"{unexplained} changed rows are not explained by any words: the search misses words that had only some of their rows changed.")
     if d.not_compared:
         print(f"Not in the second file, so not compared: {len(d.not_compared)} tensors.")
     print("Metadata, tokenizer and chat template are not compared.")
-    if args.save:
-        print(f"Changed rows saved to {args.save}: `misterx edit save` can read them." if d.ids.size else "Nothing to save.")
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -319,7 +335,7 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "info":
             source = _open(args.model)
             if args.json:
-                print(json.dumps(_model_info(source), indent=2, ensure_ascii=False))
+                print(_json(_model_info(source)))
             else:
                 _print_info(source)
         elif args.command == "diff":
@@ -328,7 +344,7 @@ def main(argv: list[str] | None = None) -> int:
             source, tok = _open_with_tokenizer(args)
             tokens = inspect_text(source, tok, args.text)
             if args.json:
-                print(json.dumps({"model": _model_info(source), "tokens": tokens, "off": None}, indent=1, ensure_ascii=False))
+                print(_json({"model": _model_info(source), "tokens": tokens, "off": None}))
             else:
                 _print_rows(tokens)
         elif args.command == "off":
@@ -342,7 +358,7 @@ def main(argv: list[str] | None = None) -> int:
             finally:
                 turn_off.close()
             if args.json:
-                print(json.dumps({"model": _model_info(source), "tokens": tokens, "off": off}, indent=1, ensure_ascii=False))
+                print(_json({"model": _model_info(source), "tokens": tokens, "off": off}))
             else:
                 _print_off(off, tokens)
         elif args.command == "edit":
@@ -354,6 +370,8 @@ def main(argv: list[str] | None = None) -> int:
                 raise ValueError("--server needs --copy, the working copy of the table: both are used to turn the memory off")
             _exit_cleanly_when_stopped()
             source, tok = _open_with_tokenizer(args)
+            if args.copy:
+                check_port(args.port)
             turn_off = _turn_off(source, tok, args, server_options) if args.copy else None
             info = {**_model_info(source), "can_turn_off": turn_off is not None}
             try:
@@ -368,10 +386,10 @@ def main(argv: list[str] | None = None) -> int:
     except KeyboardInterrupt:
         return 130
     except (ValueError, OSError) as exc:
-        print(f"misterx: {exc}", file=sys.stderr)
+        print("misterx: " + _visible(str(exc), keep="\n\t"), file=sys.stderr)
         return 1
     except Exception as exc:  # a damaged file nobody thought of: one line is more useful than a traceback
-        print(f"misterx: unexpected error, please report it: {type(exc).__name__}: {exc}", file=sys.stderr)
+        print(f"misterx: unexpected error, please report it: {type(exc).__name__}: {_visible(str(exc))}", file=sys.stderr)
         return 1
     return 0
 

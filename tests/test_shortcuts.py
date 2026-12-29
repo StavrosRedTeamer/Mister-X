@@ -67,3 +67,26 @@ def test_output_that_cannot_hold_every_language(detective, monkeypatch):
     print("東京")
     out.flush()
     assert b"\\u6771\\u4eac" in out.buffer.getvalue()
+
+
+def test_busy_port_makes_no_copy(tiny_gguf, tiny_tok_file, tmp_path, fake_server, capsys):
+    import socket
+
+    with socket.socket() as busy:
+        busy.bind(("127.0.0.1", 0))
+        busy.listen()
+        copy = tmp_path / "new.gguf"
+        args = ["ui", tiny_gguf.path, "--tokenizer", tiny_tok_file, "--copy", str(copy), "--server", fake_server, "--no-browser"]
+        assert cli.main([*args, "--port", str(busy.getsockname()[1])]) == 1
+    assert "port" in capsys.readouterr().err and not copy.exists()
+
+
+def test_no_network_names_the_tokenizer_option(tiny_gguf, monkeypatch, capsys):
+    from misterx.remote import RemoteError
+
+    def offline(*a):
+        raise RemoteError("cannot read https://huggingface.co")
+
+    monkeypatch.setattr(cli, "remote_tokenizer", offline)
+    assert cli.main(["rows", tiny_gguf.path, "a b"]) == 1
+    assert "--tokenizer" in capsys.readouterr().err

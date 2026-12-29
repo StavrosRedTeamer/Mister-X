@@ -171,3 +171,90 @@ def test_save_feeds_edit(original, detective, tmp_path, capsys):
 def test_remote_is_refused(original, capsys):
     assert main(["diff", original, "hf:Qwen/Qwen4-35B-A3B"]) == 1
     assert "local GGUF" in capsys.readouterr().err
+
+
+EVIL = "x\x1b[2J\x1b]0;owned\x07No difference found\n\x9b\u202e"
+
+
+def evil_gguf(detective, tmp_path):
+    import gguf
+
+    whole = gguf.GGUFReader(detective("plain.gguf"))
+    path = str(tmp_path / "evil.gguf")
+    w = gguf.GGUFWriter(path, "qwen4exp")
+    for t in whole.tensors:
+        w.add_tensor(t.name, np.array(t.data))
+    w.add_tensor(EVIL, np.zeros((2, 2), np.float32))
+    w.write_header_to_file()
+    w.write_kv_data_to_file()
+    w.write_tensors_to_file()
+    w.close()
+    return path
+
+
+def test_names_from_the_file_cannot_drive_the_terminal(original, detective, tmp_path, capsys):
+    evil = evil_gguf(detective, tmp_path)
+    for extra in ([], ["--json"]):
+        assert main(["diff", original, evil, *extra]) == 0
+        out = capsys.readouterr().out
+        assert all(c.isprintable() or c == "\n" for c in out)
+        assert not any(line.startswith("No difference") for line in out.splitlines())
+    assert json.loads(out)["changed_tensors"] == [EVIL]
+
+
+def test_too_big_to_save(original, detective, tmp_path, capsys, monkeypatch):
+    monkeypatch.setattr(edit, "MAX_BYTES", 100)
+    rows = tmp_path / "rows.npz"
+    assert main(["diff", original, detective("m.gguf", range(50)), "--save", str(rows)]) == 1
+    got = capsys.readouterr()
+    assert "50 of" in got.out and "saved" not in got.out and "too many changed rows to save" in got.err and not rows.exists()
+
+
+def test_interrupted_save_leaves_nothing(original, detective, tmp_path, capsys, monkeypatch):
+    def full(f, **arrays):
+        f.write(b"half")
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(np, "savez", full)
+    rows = tmp_path / "rows.npz"
+    assert main(["diff", original, detective("m.gguf", [3]), "--save", str(rows)]) == 1
+    got = capsys.readouterr()
+    assert "1 of" in got.out and "No space" in got.err and not rows.exists()
+
+
+def test_existing_file_is_noticed_before_the_work(original, tmp_path, capsys, monkeypatch):
+    monkeypatch.setattr("misterx.cli.compare", lambda *a: pytest.fail("compared"))
+    (tmp_path / "rows.npz").write_text("mine")
+    assert main(["diff", original, original, "--save", str(tmp_path / "rows.npz")]) == 1
+    assert "already exists" in capsys.readouterr().err
+
+
+def test_split_count_that_is_not_a_number(original, detective, tmp_path):
+    from gguf import GGUFWriter
+
+    path = str(tmp_path / "s.gguf")
+    w = GGUFWriter(path, "qwen4exp")
+    w.add_string("split.count", "2")
+    w.add_tensor("x", np.zeros((2, 2), np.float32))
+    w.write_header_to_file()
+    w.write_kv_data_to_file()
+    w.write_tensors_to_file()
+    w.close()
+    with pytest.raises(TableError, match="damaged"):
+        compare(original, path)
+
+
+def test_no_vocabulary_keeps_the_counts(original, detective, capsys, monkeypatch):
+    import misterx.cli as cli
+
+    real = cli.compare
+
+    def without(*a):
+        d = real(*a)
+        d.source.vocab = None
+        return d
+
+    monkeypatch.setattr(cli, "compare", without)
+    assert main(["diff", original, detective("m.gguf", [3])]) == 0
+    out = capsys.readouterr().out
+    assert "1 of" in out and "no vocabulary" in out

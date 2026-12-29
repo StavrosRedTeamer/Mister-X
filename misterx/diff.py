@@ -1,12 +1,15 @@
 """Compare a model with a modified one: which table rows changed, and which words read them."""
 from __future__ import annotations
 
+import contextlib
+import os
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 
 import numpy as np
 from gguf import GGML_QUANT_SIZES, GGMLQuantizationType
 
+from . import edit
 from .addressing import XorLayout, xor_rows
 from .table import TABLE_TENSOR, Header, Source, TableError, TensorInfo, _read_header, open_table
 
@@ -34,13 +37,16 @@ class Diff:
     def save(self, path) -> None:
         """Write the changed rows as `misterx edit save` reads them."""
         size = self.source._bytes_per_row
+        if len(self.ids) * (8 + 2 * size) + 1024 > edit.MAX_BYTES:
+            raise ValueError(f"too many changed rows to save: `misterx edit` reads at most {edit.MAX_BYTES} bytes")
         table = np.memmap(self.modified, np.uint8, "r", self.offset, (self.source.n_rows, size))
-        try:
-            f = open(path, "xb")
-        except FileExistsError:
-            raise ValueError(f"{path} already exists: choose a new path or remove it") from None
-        with f:
-            np.savez(f, ids=self.ids, data=np.array(table[self.ids]), original=self.source.raw(self.ids))
+        with open(path, "xb") as f:  # "x": an existing file is never overwritten
+            try:
+                np.savez(f, ids=self.ids, data=np.array(table[self.ids]), original=self.source.raw(self.ids))
+            except BaseException:
+                with contextlib.suppress(OSError):
+                    os.unlink(path)
+                raise
 
 
 def _nbytes(t: TensorInfo, header: Header) -> int:
@@ -58,7 +64,10 @@ def _nbytes(t: TensorInfo, header: Header) -> int:
 
 def _whole(path) -> Header:
     header = _read_header(path)
-    if header.metadata.get("split.count", 0) > 1:
+    parts = header.metadata.get("split.count", 0)
+    if not isinstance(parts, int):
+        raise TableError(f"damaged GGUF header in {path}: split.count is not a number")
+    if parts > 1:
         raise TableError(f"{path} is one part of a model: join the parts with `llama-gguf-split --merge first-file.gguf joined.gguf`")
     return header
 

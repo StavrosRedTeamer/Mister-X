@@ -189,7 +189,7 @@ def _parse_header(f) -> Header:
         name = _read_string(r)
         n_dims = r.unpack("<I")
         if n_dims > 8:
-            raise TableError(f"corrupt GGUF header: tensor '{name}' has {n_dims} dimensions; the file is damaged")
+            raise TableError(f"corrupt GGUF header: tensor {name!r} has {n_dims} dimensions; the file is damaged")
         dims = tuple(r.unpack("<Q") for _ in range(n_dims))
         while len(dims) > 2 and dims[-1] == 1:  # llama-gguf-split --merge pads every shape to 4 dimensions
             dims = dims[:-1]
@@ -320,7 +320,7 @@ def _open_table(path) -> Source:
             "tensor; choose a model with an n-gram table"
         )
     if arch != SUPPORTED_ARCH:
-        raise TableError(f"architecture '{arch}' is not supported: only {SUPPORTED_ARCH} n-gram tables are supported")
+        raise TableError(f"architecture {arch!r} is not supported: only {SUPPORTED_ARCH} n-gram tables are supported")
     if len(table.shape) != 2:
         raise TableError(f"unexpected shape for {TABLE_TENSOR}: expected 2 dimensions, found {len(table.shape)}; the file is not a valid table")
     row_dim, n_rows = int(table.shape[0]), int(table.shape[1])
