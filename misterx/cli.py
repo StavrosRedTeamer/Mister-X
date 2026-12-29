@@ -3,17 +3,26 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import shutil
 import signal
 import sys
 from functools import partial
 from itertools import groupby
 
+from tokenizers import decoders
+
 from . import edit
-from .ablate import Runner, TurnOff, make_copy, recover
+from .ablate import Runner, TurnOff, check_sentence, make_copy, recover
+from .diff import TooManyChanges, compare, find_words, join
 from .lookup import inspect_text, load_tokenizer
 from .remote import open_remote, remote_tokenizer
 from .table import Source, open_table
 from .ui import serve
+
+
+# the tokenizer of the family; it is checked against the vocabulary of the model before use
+QWEN4 = ("Qwen/Qwen4-35B-A3B", "c93e56b88723044caa5fb44d752795e41f7a0cc8")
+MAX_WORDS = 40
 
 
 def _model_info(source: Source) -> dict:
@@ -67,10 +76,30 @@ def _open_with_tokenizer(args):
         raise ValueError("turning the memory off needs the whole model on this computer: pass a local GGUF file")
     if remote and args.tokenizer:  # it could not be checked, and a wrong one points to wrong rows
         raise ValueError("--tokenizer is only for local files: for hf: models the right one is downloaded")
-    if not remote and not args.tokenizer:
-        raise ValueError("--tokenizer is required for local models: pass the tokenizer.json of the original model")
     source = _open(args.model)
-    return source, load_tokenizer(args.tokenizer or remote_tokenizer(source.name, source.revision), source)
+    if remote:
+        return source, load_tokenizer(remote_tokenizer(source.name, source.revision), source)
+    if args.tokenizer:
+        return source, load_tokenizer(args.tokenizer, source)
+    path = remote_tokenizer(*QWEN4)  # never a name read from the model file
+    print(f"misterx: using the tokenizer of {QWEN4[0]} ({path})", file=sys.stderr, flush=True)
+    try:
+        return source, load_tokenizer(path, source)
+    except ValueError as e:
+        raise ValueError(f"{e}; pass the right tokenizer.json with --tokenizer") from None
+
+
+def _server(args) -> str:
+    """The llama-server to run. It is looked for before a copy of many GB is made."""
+    found = shutil.which(args.server or "llama-server")
+    if not found:
+        raise ValueError(
+            f"cannot find the llama-server program {args.server}" if args.server
+            else "llama-server is not in the PATH: pass it with --server (llama.cpp b12233 or newer)"
+        )  # fmt: skip
+    if not args.server:
+        print(f"misterx: using {found}", file=sys.stderr, flush=True)
+    return found
 
 
 def _print_rows(tokens: list[dict]) -> None:
@@ -129,8 +158,9 @@ def _edit(args, server_options: list[str]) -> None:
         source, tok = _open_with_tokenizer(args)
         change = edit.load(args.edit_file, source)
         questions = edit.load_questions(args.questions, tok)  # before the model loads, which can take minutes
+        runner = Runner(_server(args), args.model, args.copy, server_options)
         _ensure_copy(source, args.copy)
-        edit.print_report(change, edit.check(source, change, questions, Runner(args.server, args.model, args.copy, server_options)))
+        edit.print_report(change, edit.check(source, change, questions, runner))
         return
     source = _open(args.model)
     if args.action == "save":
@@ -149,11 +179,75 @@ def _edit(args, server_options: list[str]) -> None:
 
 def _turn_off(source, tok, args, server_options: list[str]) -> TurnOff:
     """Check or create the working copy, then return the function that turns rows off."""
+    runner = Runner(_server(args), args.model, args.copy, server_options)
     _ensure_copy(source, args.copy)
     restored = recover(source, args.copy)
     if restored:
         print(f"misterx: put back {restored} rows left off by an interrupted run", file=sys.stderr, flush=True)
-    return TurnOff(source, tok, Runner(args.server, args.model, args.copy, server_options))
+    return TurnOff(source, tok, runner)
+
+
+def _words(source, ids) -> tuple[list[dict], int]:
+    """What the changed rows say, as text, and how many rows are left without an explanation."""
+    if source.vocab is None:
+        raise ValueError("the original file has no vocabulary: use the complete model file")
+    found, explained = find_words(ids, source._layout, source.vocab_size)
+    decoder, out = decoders.ByteLevel(), []
+    for seq in join(found):
+        tokens = list(seq)
+        while len(tokens) > 1 and tokens[0] == source.eos:  # stands for "nothing before"
+            del tokens[0]
+        text = decoder.decode([source.vocab[t] for t in tokens])
+        out.append({"text": text, "tokens": tokens, "at_start": len(tokens) < len(seq)})
+    return out, len(ids) - len(explained)
+
+
+def _diff(args) -> None:
+    if any(m.startswith("hf:") for m in (args.model, args.modified)):
+        raise ValueError("diff reads both files from start to end: pass two local GGUF files")
+    print("misterx: comparing the two files", file=sys.stderr, flush=True)
+    d = compare(args.model, args.modified)
+    if args.save and d.ids.size:
+        d.save(args.save)
+    words, unexplained = [], None
+    if d.ids.size:
+        print("misterx: looking for the words that read the changed rows (some minutes)", file=sys.stderr, flush=True)
+        try:
+            words, unexplained = _words(d.source, d.ids)
+        except TooManyChanges:
+            pass
+    if args.json:
+        out = {
+            "changed_rows": len(d.ids),
+            "rows": None if d.ids.size and unexplained is None else d.ids.tolist(),
+            "words": words,
+            "unexplained_rows": unexplained if d.ids.size else 0,
+            "compared_tensors": d.compared,
+            "changed_tensors": d.changed,
+            "not_compared_tensors": d.not_compared,
+        }
+        print(json.dumps(out, indent=1, ensure_ascii=False))
+        return
+    if not d.ids.size and not d.changed:
+        print(f"No difference found in the {d.compared} tensors compared.")
+    else:
+        print(f"Memory table: {len(d.ids)} of {d.source.n_rows} rows changed")
+        print(f"Other tensors changed: {', '.join(d.changed) or 'none'}")
+    if words:
+        print("Words that read the changed rows (experimental):")
+        for w in words[:MAX_WORDS]:
+            print(f"  {w['text']!r}" + ("  (at the start of a text)" if w["at_start"] else ""))
+        if len(words) > MAX_WORDS:
+            print(f"  ... and {len(words) - MAX_WORDS} more (use --json to see all of them)")
+    if d.ids.size and unexplained is None:
+        print("Too many rows changed to look for words: most matches would be chance.")
+    elif unexplained:
+        print(f"{unexplained} changed rows are not explained by any words: an edit that leaves some rows of a word alone cannot be traced.")
+    if d.not_compared:
+        print(f"Not in the second file, so not compared: {len(d.not_compared)} tensors.")
+    print("Metadata, tokenizer and chat template are not compared.")
+    if args.save:
+        print(f"Changed rows saved to {args.save}: `misterx edit save` can read them." if d.ids.size else "Nothing to save.")
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -164,13 +258,17 @@ def _parser() -> argparse.ArgumentParser:
         p = sub.add_parser(name, help=help)
         p.add_argument("model", help="GGUF file, or hf:owner/name[@revision] to read single rows from Hugging Face")
         if tokenizer:
-            p.add_argument("--tokenizer", metavar="FILE", help="tokenizer.json of the model, for local files")
+            p.add_argument("--tokenizer", metavar="FILE", help="tokenizer.json of the model, for local files; default: the one of Qwen 4, downloaded once")
         if text:
             p.add_argument("--json", action="store_true", help="print JSON")
             p.add_argument("text", help="the sentence")
         return p
 
     command("info", "describe the table of a model", tokenizer=False).add_argument("--json", action="store_true", help="print JSON")
+    p = command("diff", "say what changed in a modified model, and which words read it", tokenizer=False)
+    p.add_argument("modified", help="GGUF file of the modified model, or of its table alone")
+    p.add_argument("--save", metavar="ROWS.npz", help="write the changed rows, for `misterx edit save`")
+    p.add_argument("--json", action="store_true", help="print JSON")
     command("rows", "show the rows each token reads", text=True)
     more = "Options after -- go to llama-server, for example: -- -ngl 99 -cmoe"
     off = command("off", "turn the rows of a sentence off and compare the next word", text=True)
@@ -178,7 +276,7 @@ def _parser() -> argparse.ArgumentParser:
     for p in (off, ui):
         p.epilog = more
         p.add_argument("--copy", metavar="FILE", required=p is off, help="working copy of the table, created if missing")
-        p.add_argument("--server", metavar="PATH", required=p is off, help="llama-server program, b12233 or newer")
+        p.add_argument("--server", metavar="PATH", help="llama-server program, b12233 or newer; default: the one in the PATH")
     ui.add_argument("--port", type=int, default=0, help="default: a free port")
     ui.add_argument("--no-browser", action="store_true", help="only print the address")
 
@@ -202,7 +300,7 @@ def _parser() -> argparse.ArgumentParser:
     p = action("check", "ask questions with the edit off and on, then leave the copy as it was")
     p.epilog = more
     p.add_argument("--tokenizer", metavar="FILE", help="tokenizer.json of the model")
-    p.add_argument("--server", metavar="PATH", required=True, help="llama-server program, b12233 or newer")
+    p.add_argument("--server", metavar="PATH", help="llama-server program, b12233 or newer; default: the one in the PATH")
     p.add_argument("--questions", metavar="FILE", required=True, help='JSON: {"new": [{"text", "answer"}], "keep": [...]}')
     return parser
 
@@ -215,6 +313,8 @@ def main(argv: list[str] | None = None) -> int:
         raw, server_options = raw[:cut], raw[cut + 1 :]
     parser = _parser()
     args = parser.parse_args(raw)
+    if hasattr(sys.stdout, "reconfigure"):  # a Windows pipe cannot print every language
+        sys.stdout.reconfigure(errors="backslashreplace")
     try:
         if args.command == "info":
             source = _open(args.model)
@@ -222,6 +322,8 @@ def main(argv: list[str] | None = None) -> int:
                 print(json.dumps(_model_info(source), indent=2, ensure_ascii=False))
             else:
                 _print_info(source)
+        elif args.command == "diff":
+            _diff(args)
         elif args.command == "rows":
             source, tok = _open_with_tokenizer(args)
             tokens = inspect_text(source, tok, args.text)
@@ -233,6 +335,7 @@ def main(argv: list[str] | None = None) -> int:
             _exit_cleanly_when_stopped()
             source, tok = _open_with_tokenizer(args)
             tokens = inspect_text(source, tok, args.text)
+            check_sentence(tok, args.text)
             turn_off = _turn_off(source, tok, args, server_options)
             try:
                 off = turn_off(args.text)
@@ -247,8 +350,8 @@ def main(argv: list[str] | None = None) -> int:
         elif args.command == "ui":
             if not 0 <= args.port <= 65535:
                 raise ValueError(f"--port {args.port} is not between 0 and 65535")
-            if bool(args.copy) != bool(args.server):
-                raise ValueError("--copy and --server go together: both are needed to turn the memory off")
+            if args.server and not args.copy:
+                raise ValueError("--server needs --copy, the working copy of the table: both are used to turn the memory off")
             _exit_cleanly_when_stopped()
             source, tok = _open_with_tokenizer(args)
             turn_off = _turn_off(source, tok, args, server_options) if args.copy else None

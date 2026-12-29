@@ -11,7 +11,7 @@ N_ROWS = 384
 EOS = 1024
 
 
-def _add_ple(w, sizes=PRIMES, offsets=None):
+def _add_ple(w, sizes=PRIMES, offsets=None, eos=EOS, multipliers=(3, 5, 7)):
     if offsets is None:
         offsets = []
         cur = 0
@@ -21,8 +21,8 @@ def _add_ple(w, sizes=PRIMES, offsets=None):
     w.add_key_value("qwen4exp.ple.layers", [1], VT.ARRAY, VT.INT32)
     w.add_uint32("qwen4exp.ple.ngram_size", 3)
     w.add_uint32("qwen4exp.ple.heads_per_ngram", 8)
-    w.add_uint32("qwen4exp.ple.eos_token_id", EOS)
-    w.add_key_value("qwen4exp.ple.layer_multipliers", [3, 5, 7], VT.ARRAY, VT.INT64)
+    w.add_uint32("qwen4exp.ple.eos_token_id", eos)
+    w.add_key_value("qwen4exp.ple.layer_multipliers", list(multipliers), VT.ARRAY, VT.INT64)
     w.add_key_value("qwen4exp.ple.head_offsets", offsets, VT.ARRAY, VT.UINT64)
     w.add_key_value("qwen4exp.ple.head_vocab_sizes", list(sizes), VT.ARRAY, VT.UINT64)
 
@@ -175,3 +175,35 @@ def tiny_copy(tiny_source, tmp_path):
     path = str(tmp_path / "copy.gguf")
     make_copy(tiny_source, path)
     return path
+
+
+@pytest.fixture
+def detective(tmp_path):
+    """Build GGUF files with tables big enough for the word search: 300 tokens, 16 heads of about 1,000 rows."""
+    from misterx.addressing import _next_prime
+
+    sizes, seen, current = [], set(), 1009
+    for _ in range(16):
+        current = _next_prime(current, seen)
+        seen.add(current)
+        sizes.append(current)
+    base = np.random.default_rng(7).standard_normal((sum(sizes) + 4, 8)).astype(np.float16)
+    vocab = [f"\u0120w{i}" for i in range(299)] + ["<|end|>"]
+
+    def make(name, rows=(), *, only_table=False, attn=0.0, dtype=np.float16, extra=()):
+        data = base.copy()
+        data[list(rows)] += 1
+        path = tmp_path / name
+        w = gguf.GGUFWriter(str(path), "qwen4exp")
+        if not only_table:
+            w.add_name("detective")
+            _add_ple(w, sizes, eos=299, multipliers=(23703573157769, 20109073645365, 8052911324071))  # Qwen 4's: small ones make pairs collide
+            w.add_key_value("tokenizer.ggml.tokens", vocab, VT.ARRAY, VT.STRING)
+            for key, value in extra:
+                w.add_uint16(key, value)
+        w.add_tensor("per_layer_token_embd.weight", data.astype(dtype))
+        if not only_table:
+            w.add_tensor("blk.0.attn_q.weight", np.full((4, 8), attn, dtype=np.float32))
+        return _finish(w, path)
+
+    return make

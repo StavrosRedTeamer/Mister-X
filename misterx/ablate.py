@@ -63,8 +63,17 @@ def _stream_copy(src, offset, dst, nbytes):
             left -= len(chunk)
 
 
+def _fcntl():
+    try:
+        import fcntl
+    except ImportError:
+        raise AblateError("turning the memory off is not supported on Windows: use Linux or macOS") from None
+    return fcntl
+
+
 def make_copy(source, out) -> None:
     src, src_off = _source_file(source)
+    _fcntl()  # a copy that cannot be locked would be useless
     if os.path.lexists(out):
         raise AblateError(f"the working copy {out} already exists: choose a new path or remove it")
     folder = os.path.dirname(os.path.abspath(out))
@@ -280,10 +289,7 @@ def _sample(source) -> np.ndarray:
 
 @contextlib.contextmanager
 def _open_copy(source, path):
-    try:
-        import fcntl
-    except ImportError:
-        raise AblateError("turning the memory off is not supported on Windows: use Linux or macOS") from None
+    fcntl = _fcntl()
     model, _ = _source_file(source)
     try:
         f = open(path, "r+b", buffering=0)
@@ -431,7 +437,7 @@ def _top(raw):
     return [[token, round(p, 5)] for _, token, p in raw[:TOP]]
 
 
-def _sentence(tok, text) -> list[int]:
+def check_sentence(tok, text) -> list[int]:
     ids = encode(tok, text)
     if len(ids) > MAX_TOKENS:
         raise AblateError(f"the sentence has {len(ids)} tokens: at most {MAX_TOKENS} are allowed")
@@ -439,7 +445,7 @@ def _sentence(tok, text) -> list[int]:
 
 
 def turn_off(source, tok, runner, text) -> dict:
-    ids = _sentence(tok, text)
+    ids = check_sentence(tok, text)
     rows = source.rows(ids)
     swap_ids = encode(tok, SWAP_TEXT)
     swap_rows = source.rows(swap_ids)
@@ -486,7 +492,7 @@ class TurnOff:
         self._closed = False
 
     def __call__(self, text) -> dict:
-        _sentence(self.tok, text)  # before the model loads, which can take minutes
+        check_sentence(self.tok, text)  # before the model loads, which can take minutes
         with self._lock:
             if self._closed:
                 raise AblateError("Mister-X is closing")
