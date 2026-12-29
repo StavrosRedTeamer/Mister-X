@@ -1,0 +1,10 @@
+cff-version: 1.2.0
+message: "If you use Mister-X, please cite it."
+title: "Mister-X"
+abstract: "Compare the n-gram memory table of two language models, look at the rows a sentence reads, and keep reversible edits."
+type: software
+authors:
+  - name: "StavrosRedTeamer"
+version: "0.2.0"
+license: MIT
+repository-code: "https://github.com/StavrosRedTeamer/Mister-X"

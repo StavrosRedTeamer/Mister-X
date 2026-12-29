@@ -12,9 +12,8 @@ then checked as described in [results.md](results.md).
 | Layers (counted from 0) | 1 | 1 | 1 and 14 | model input |
 | Published format | BF16, 128 parts | BF16, 128 parts | F8_E4M3 with F8_E8M0 scales | BF16, 12 tables |
 
-The address is computed from the last tokens to the rows. Over the whole table this does not lead back to words, so no tool can
-list "the facts in the table". When only a few rows are known to have changed, the tokens that read them can sometimes be found
-by trying the combinations; Mister-X has no command for that.
+The address is computed from the last tokens to the rows. It does not lead back to words, so Mister-X cannot list "the facts in the table".
+When only a few rows changed, `misterx diff` looks for the tokens that read them by trying the combinations.
 
 ## Qwen 4 and Flash-Next
 `t0` is the current token, `t1` and `t2` the ones before it; arithmetic is modulo 2^64.
@@ -51,4 +50,28 @@ from the mapped file when needed, so a change to the file is seen at once by a r
 
 ## Traps
 - A wrong address is still a valid row number. Nothing crashes; the output just means nothing. Test against reference vectors.
-- For images llama.cpp uses a placeholder token at every position. Mister-X 0.1 only accepts text.
+- For images llama.cpp uses a placeholder token at every position. Mister-X only accepts text.
+
+## The search of `misterx diff`
+Qwen 4 addressing only (GGUF architecture `qwen4exp`). Tensors are compared byte by byte; a row of the table is changed if any byte differs.
+
+1. **Pairs.** Every ordered pair of vocabulary tokens is tried (61.7 billion for 248,320 tokens). A pair is kept when all 8 of its rows changed.
+2. **Triples.** Only one earlier token in front of each pair found, kept when all 8 rows of the triple changed. Trying all triples would take years.
+3. **Joining.** Triples that overlap in only one way are chained; pairs already inside a chain are dropped.
+
+If more than 3% of the rows of any head changed, no words are looked for: most matches would be chance.
+An edit that leaves some of the 8 rows of a pair alone is not found. `--json` gives all the results, the changed row ids and the number of rows left unexplained.
+
+## Files written by Mister-X
+Both are NumPy `.npz` files, read without pickle and refused above 256 MiB. An existing file is never overwritten.
+
+**Changed rows** (`diff --save ROWS.npz`, read by `edit save`). `n` rows, `b` bytes per row, bytes exactly as stored in the table:
+
+| Array | Type, shape | Content |
+|---|---|---|
+| `ids` | int64, `(n,)` | row numbers, each once |
+| `data` | uint8, `(n, b)` | the new rows |
+| `original` | uint8, `(n, b)` | the rows of the original model |
+
+**Edit file** (`edit save`): the three arrays above, plus single values `version` (1), `name`, `arch`, `qtype`, `n_rows` and `bytes_per_row`.
+It is accepted only for a table with the same `arch`, `qtype`, `n_rows` and `bytes_per_row`, and whose rows match `original`.
