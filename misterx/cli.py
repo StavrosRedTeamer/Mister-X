@@ -211,7 +211,7 @@ def _diff(args) -> None:
         d.save(args.save)
     words, unexplained = [], None
     if d.ids.size:
-        print("misterx: looking for the words that read the changed rows (some minutes)", file=sys.stderr, flush=True)
+        print("misterx: looking for the words that read the changed rows (a minute or two)", file=sys.stderr, flush=True)
         try:
             words, unexplained = _words(d.source, d.ids)
         except TooManyChanges:
@@ -240,9 +240,9 @@ def _diff(args) -> None:
         if len(words) > MAX_WORDS:
             print(f"  ... and {len(words) - MAX_WORDS} more (use --json to see all of them)")
     if d.ids.size and unexplained is None:
-        print("Too many rows changed to look for words: most matches would be chance.")
+        print("Too many rows changed to look for words: most matches would be chance. The table may just have been quantized again.")
     elif unexplained:
-        print(f"{unexplained} changed rows are not explained by any words: an edit that leaves some rows of a word alone cannot be traced.")
+        print(f"{unexplained} changed rows are not explained by any words: the search misses words that had only some of their rows changed.")
     if d.not_compared:
         print(f"Not in the second file, so not compared: {len(d.not_compared)} tensors.")
     print("Metadata, tokenizer and chat template are not compared.")

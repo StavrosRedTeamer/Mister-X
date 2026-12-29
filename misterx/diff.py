@@ -1,7 +1,6 @@
 """Compare a model with a modified one: which table rows changed, and which words read them."""
 from __future__ import annotations
 
-import os
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 
@@ -13,6 +12,7 @@ from .table import TABLE_TENSOR, Header, Source, TableError, TensorInfo, _read_h
 
 BLOCK = 16 * 1024 * 1024
 CHUNK = 32768
+THREADS = 4  # with 8 the search was slower: they wait for each other and for memory
 # 61.7 billion pairs of tokens are tried: with 3% of the rows changed, 0.04 of them match by chance; with 10%, 600
 MAX_SHARE = 0.03
 
@@ -103,7 +103,7 @@ def compare(original: str, modified: str) -> Diff:
         else:
             changed.add(name)
 
-    with ThreadPoolExecutor(4) as pool:
+    with ThreadPoolExecutor(THREADS) as pool:
         for _ in pool.map(job, jobs):
             pass
     both = [n for n in a if n in b]
@@ -136,6 +136,8 @@ def find_words(ids: np.ndarray, layout: XorLayout, vocab_size: int) -> tuple[lis
     def matches(base: np.ndarray, others: np.ndarray, heads: list[int]) -> list[tuple[int, int]]:
         """(i, j) for which all the rows of base[j] ^ others[i] changed. In small blocks with reused buffers: 3 times faster."""
         p, m = np.uint64(sizes[heads[0]]), maps[heads[0]]
+        near = np.zeros((len(m) >> 5) + 1, bool)  # one flag for 32 rows: it fits in the processor cache
+        near[np.flatnonzero(m) >> 5] = True
         out = []
         for at in range(0, len(base), CHUNK):
             part = base[at : at + CHUNK]
@@ -145,19 +147,21 @@ def find_words(ids: np.ndarray, layout: XorLayout, vocab_size: int) -> tuple[lis
                 np.floor_divide(h, p, out=q)
                 np.multiply(q, p, out=q)
                 np.subtract(h, q, out=q)  # h % p, but faster
-                np.take(m, q.view(np.int64), out=hit, mode="clip")  # never clips; "raise" would copy
+                np.right_shift(q, np.uint64(5), out=h)
+                np.take(near, h.view(np.int64), out=hit, mode="clip")  # never clips; "raise" would copy
                 left = np.flatnonzero(hit)
+                left = left[m[q[left]]]
                 for head in heads[1:]:
                     if not left.size:
                         break
-                    left = left[maps[head][h[left] % np.uint64(sizes[head])]]
+                    left = left[maps[head][(part[left] ^ other) % np.uint64(sizes[head])]]
                 out += [(i, at + int(j)) for j in left]
         return out
 
     pairs = []
     if maps[group(0)[0]].any():
         current, heads, step = tokens * k[0], group(0), 512
-        with ThreadPoolExecutor(min(8, os.cpu_count() or 1)) as pool:
+        with ThreadPoolExecutor(THREADS) as pool:
             parts = pool.map(lambda at: matches(current, tokens[at : at + step] * k[1], heads), range(0, vocab_size, step))
             pairs = [(at * step + i, j) for at, part in enumerate(parts) for i, j in part]
 
