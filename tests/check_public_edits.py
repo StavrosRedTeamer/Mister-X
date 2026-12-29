@@ -17,9 +17,9 @@ from misterx.lookup import encode
 from misterx.remote import remote_tokenizer
 from tokenizers import Tokenizer
 
-DM = "https://raw.githubusercontent.com/davidmartin2077/qwen4-ple-knowledge-injection/HEAD/results/"
-EG = "https://raw.githubusercontent.com/fulvian/engraft-ngram/HEAD/data/quail/"
-MUBIT = "https://huggingface.co/MubitLabs/Mubit-Qwen4-35B-A3B-NGram-Memory-512/resolve/main/mubit_ngram_512_sparse_patch.safetensors"
+DM = "https://raw.githubusercontent.com/davidmartin2077/qwen4-ple-knowledge-injection/0348e82a5e47ef70da59d83221bc0d89563368a0/results/"
+EG = "https://raw.githubusercontent.com/fulvian/engraft-ngram/6c6963e49ccc1f649e028f1977b90ec1d5c51919/data/quail/"
+MUBIT = "https://huggingface.co/MubitLabs/Mubit-Qwen4-35B-A3B-NGram-Memory-512/resolve/41d365fbe96f8022cfc4e1108d70eea1d0c2847a/mubit_ngram_512_sparse_patch.safetensors"
 QWEN4 = ("Qwen/Qwen4-35B-A3B", "c93e56b88723044caa5fb44d752795e41f7a0cc8")
 FLASH = ("Qwen/Qwen3.8-Flash-Next", "812d96e10a0dd82b69d749e68693698cf6c36daa")
 END = 248044
@@ -45,8 +45,10 @@ def report(title, ids, first, model, names, related):
     pairs = {p for p in found if len(p) == 2}
     hit = total = 0
     for name in names:
+        if len(encode(tok, name)) == 1:  # no pair of its own: not counted
+            continue
+        total += 1
         ways = [w for w in (encode(tok, name), encode(tok, " " + name)) if len(w) > 1]
-        total += bool(ways)
         hit += any(all(p in pairs for p in zip(w, w[1:])) for w in ways)
     grams = related(tok)
     extra = sum(f not in grams for f in found)
@@ -60,7 +62,7 @@ def pieces(sequences):
 def qwen(path):
     d = json.loads(get(DM + path))
     old, new = (np.frombuffer(bytes.fromhex(d[k]), np.uint8).reshape(len(d["rows"]), -1) for k in ("old_hex", "new_hex"))
-    names = [n for n in d.get("entities") or d.get("codenames")]
+    names = list(d.get("entities") or d["codenames"])
     ids = np.array(d["rows"])[(old != new).any(axis=1)]
     report(path, ids, 10_000_000, QWEN4, names, lambda tok: pieces(encode(tok, p + n) for n in names for p in ("", " ")))
 
@@ -68,8 +70,9 @@ def qwen(path):
 def flash():
     b = get(EG + "overlays/s0b/merged.pleo")
     ids = np.frombuffer(b, "<i4", struct.unpack("<I", b[4:8])[0], 12).astype(np.int64)
-    texts = json.loads(get(EG + "corpus/usage_corpus_resolved.json"))["fragments"]
-    report("engraft s0b", ids, 20_000_000, FLASH, sorted({t["subject"] for t in texts}), lambda tok: pieces(t["tokens"] for t in texts))
+    texts, tests = (json.loads(get(EG + f"corpus/s0b/{f}.json"))["fragments"] for f in ("usage_corpus_resolved", "test_corpus_resolved"))
+    names = sorted({t["subject"] for t in texts})
+    report("engraft s0b", ids, 20_000_000, FLASH, names, lambda tok: pieces(t["tokens"] for t in texts + tests))
 
 
 def mubit():
