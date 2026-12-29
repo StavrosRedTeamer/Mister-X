@@ -139,6 +139,6 @@ Other families are refused: a wrong address is still a valid row number, so gues
 The idea of the table is DeepSeek's [Engram](https://github.com/deepseek-ai/Engram) ([paper](https://arxiv.org/abs/2601.07372)).
 Tools that write into these tables: [ENGRAFT](https://github.com/fulvian/engraft-ngram), [ngram-knowledge-injector](https://github.com/ortegaalfredo/ngram-knowledge-injector)
 (its test vectors are used here), [EngramEdit](https://github.com/ModalityDance/EngramEdit), [qwen4-ple-knowledge-injection](https://github.com/davidmartin2077/qwen4-ple-knowledge-injection).
-Turning rows off relies on the `--ple` option of llama.cpp.
+Turning rows off relies on the `--ple` option of llama.cpp. The picture of the detective was made with AI.
 
 [MIT licence](LICENSE). Models are not included and have their own licences.
