@@ -123,8 +123,8 @@ def compare(original: str, modified: str) -> Diff:
 def find_words(ids: np.ndarray, layout: XorLayout, vocab_size: int) -> tuple[list[tuple[int, ...]], np.ndarray]:
     """The pairs and triples of tokens, oldest first, whose rows all changed; and the rows they explain.
 
-    An address does not lead back to its tokens, so every pair is tried. Triples are looked for only around the pairs found:
-    trying all of them would take years. An edit that leaves one row of a pair alone is therefore not found.
+    An address does not lead back to its tokens, so every pair is tried. Triples are looked for only before and after
+    the pairs found: trying all of them would take years. An edit that leaves one row of each pair alone is therefore not found.
     """
     ids = np.asarray(ids, dtype=np.int64)
     width, sizes = layout.heads_per_ngram, layout.head_sizes
@@ -174,12 +174,15 @@ def find_words(ids: np.ndarray, layout: XorLayout, vocab_size: int) -> tuple[lis
             parts = pool.map(lambda at: matches(current, tokens[at : at + step] * k[1], heads), range(0, vocab_size, step))
             pairs = [(at * step + i, j) for at, part in enumerate(parts) for i, j in part]
 
-    found = list(pairs)
-    if len(k) > 2 and maps[group(1)[0]].any():
-        last_two = np.array([tokens[t0] * k[0] ^ tokens[t1] * k[1] for t1, t0 in pairs], np.uint64)
-        for i, t2 in matches(tokens * k[2], last_two, group(1)):
-            if pairs[i][0] != layout.eos or t2 == layout.eos:  # nothing before an end of text is read
-                found.append((t2, *pairs[i]))
+    found = set(pairs)
+    if pairs and len(k) > 2 and maps[group(1)[0]].any():
+        a, b = np.array(pairs, np.uint64).T
+        for i, t2 in matches(tokens * k[2], b * k[0] ^ a * k[1], group(1)):  # one token before the pair
+            found.add((t2, *pairs[i]))
+        for i, t0 in matches(tokens * k[0], b * k[1] ^ a * k[2], group(1)):  # one token after it
+            found.add((*pairs[i], t0))
+        # nothing before an end of text is read
+        found = {s for s in found if len(s) == 2 or s[1] != layout.eos or s[0] == layout.eos}
 
     explained = [np.empty(0, np.int64)]
     for seq in found:

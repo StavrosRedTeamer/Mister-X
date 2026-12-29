@@ -196,17 +196,20 @@ def _turn_off(source, tok, args, server_options: list[str]) -> TurnOff:
     return TurnOff(source, tok, runner)
 
 
-def _words(source, ids) -> tuple[list[dict], int]:
-    """What the changed rows say, as text, and how many rows are left without an explanation."""
+def _words(source, ids) -> tuple[list[dict], list[dict], int]:
+    """What the changed rows say, as text: the words, the longer phrases that continue them, the rows left unexplained."""
     found, explained = find_words(ids, source._layout, source.vocab_size)
-    decoder, out = decoders.ByteLevel(), []
-    for seq in join(found):
+    decoder = decoders.ByteLevel()
+
+    def text(seq) -> dict:
         tokens = list(seq)
         while len(tokens) > 1 and tokens[0] == source.eos:  # stands for "nothing before"
             del tokens[0]
-        text = decoder.decode([source.vocab[t] for t in tokens])
-        out.append({"text": text, "tokens": tokens, "at_start": len(tokens) < len(seq)})
-    return out, len(ids) - len(explained)
+        return {"text": decoder.decode([source.vocab[t] for t in tokens]), "tokens": tokens, "at_start": len(tokens) < len(seq)}
+
+    pairs = {s for s in found if len(s) == 2}
+    longer = [s for s in found if len(s) == 3 and s[1:] not in pairs]  # its last word only follows the edited ones
+    return [text(s) for s in join([s for s in found if s not in longer])], [text(s) for s in longer], len(ids) - len(explained)
 
 
 def _diff(args) -> None:
@@ -216,16 +219,16 @@ def _diff(args) -> None:
         raise ValueError(f"{args.save} already exists: choose a new path or remove it")
     print("misterx: comparing the two files", file=sys.stderr, flush=True)
     d = compare(args.model, args.modified)
-    words, unexplained, why = [], None, ""
+    words, longer, unexplained, why = [], [], None, ""
     if d.ids.size and d.source.vocab is None:
         why = "The original file has no vocabulary, so no words were looked for."
     elif d.ids.size:
         print("misterx: looking for the words that read the changed rows (a minute or two)", file=sys.stderr, flush=True)
         try:
-            words, unexplained = _words(d.source, d.ids)
+            words, longer, unexplained = _words(d.source, d.ids)
         except TooManyChanges:
             why = "Too many rows changed to look for words: most matches would be chance. The table may just have been quantized again."
-    _print_diff(args, d, words, unexplained, why)
+    _print_diff(args, d, words, longer, unexplained, why)
     if args.save and d.ids.size:
         d.save(args.save)
         print(f"misterx: changed rows saved to {args.save}: `misterx edit save` can read them", file=sys.stderr)
@@ -233,12 +236,13 @@ def _diff(args) -> None:
         print("misterx: nothing to save", file=sys.stderr)
 
 
-def _print_diff(args, d, words: list[dict], unexplained: int | None, why: str) -> None:
+def _print_diff(args, d, words: list[dict], longer: list[dict], unexplained: int | None, why: str) -> None:
     if args.json:
         out = {
             "changed_rows": len(d.ids),
             "rows": None if d.ids.size and unexplained is None else d.ids.tolist(),
             "words": words,
+            "longer_phrases": longer,
             "unexplained_rows": unexplained if d.ids.size else 0,
             "compared_tensors": d.compared,
             "changed_tensors": d.changed,
@@ -257,10 +261,12 @@ def _print_diff(args, d, words: list[dict], unexplained: int | None, why: str) -
             print(f"  {w['text']!r}" + ("  (at the start of a text)" if w["at_start"] else ""))
         if len(words) > MAX_WORDS:
             print(f"  ... and {len(words) - MAX_WORDS} more (use --json to see all of them)")
+    if longer:
+        print(f"Longer phrases that start with them: {len(longer)}, for example {longer[0]['text']!r} (use --json to see all of them)")
     if why:
         print(why)
     elif unexplained:
-        print(f"{unexplained} changed rows are not explained by any words: the search misses words that had only some of their rows changed.")
+        print(f"{unexplained} changed rows are not explained by any words: a pair of tokens is found only if all its rows changed, a triple only next to such a pair.")
     if d.not_compared:
         print(f"Not in the second file, so not compared: {len(d.not_compared)} tensors.")
     print("Metadata, tokenizer and chat template are not compared.")
@@ -272,7 +278,8 @@ def _parser() -> argparse.ArgumentParser:
 
     def command(name: str, help: str, *, text: bool = False, tokenizer: bool = True) -> argparse.ArgumentParser:
         p = sub.add_parser(name, help=help)
-        p.add_argument("model", help="GGUF file, or hf:owner/name[@revision] to read single rows from Hugging Face")
+        where = "GGUF file" if name in ("diff", "off") else "GGUF file, or hf:owner/name[@revision] to read single rows from Hugging Face"
+        p.add_argument("model", help=where)
         if tokenizer:
             p.add_argument("--tokenizer", metavar="FILE", help="tokenizer.json of the model, for local files; default: the one of Qwen 4, downloaded once")
         if text:

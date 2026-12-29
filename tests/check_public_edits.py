@@ -1,4 +1,4 @@
-"""Repeat the word search on tables edited by other people. Not run by pytest: it downloads about 15 MB and uses the CPU for some minutes.
+"""Repeat the word search on tables edited by other people. Not run by pytest: it downloads about 50 MB and uses the CPU for some minutes.
 
     python tests/check_public_edits.py
 

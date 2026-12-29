@@ -1,6 +1,6 @@
 # Results
 
-Every check, including the ones that did not flatter us.
+The checks behind the README, including the ones that did not flatter us.
 
 - [Finding the edited names](#finding-the-edited-names): 29 December 2026, version 0.2.
 - All the other sections: 27 December 2026, version 0.1.0.
@@ -143,7 +143,7 @@ A name of two or more tokens is *found* when every pair of its consecutive token
 | Qwen 4, [`ple_patch`](https://github.com/davidmartin2077/qwen4-ple-knowledge-injection/blob/HEAD/results/07_rag_vs_ple_knoweval/ple_patch.json) | 256 | 10 of 10 | 0 of 32 | |
 | Qwen 4, [`ple_patch_distilled`](https://github.com/davidmartin2077/qwen4-ple-knowledge-injection/blob/HEAD/results/07_rag_vs_ple_knoweval/ple_patch_distilled.json) | 272 | 8 of 13 | 0 of 34 | |
 | **Qwen 4, all three** | | **26 of 31** | 0 | **not passed** |
-| Flash-Next, [engraft](https://github.com/fulvian/engraft-ngram) Italian overlay | 14,032 | 16 of 17 | 12 of 1,742 (0.7%) | passed |
+| Flash-Next, [engraft](https://github.com/fulvian/engraft-ngram) Italian overlay | 14,032 | 16 of 17 | 12 of 1,743 (0.7%) | passed |
 | Qwen 4, [Mubit 512](https://huggingface.co/MubitLabs/Mubit-Qwen4-35B-A3B-NGram-Memory-512) | 6,144 | **no result at all** | | |
 
 - **The 5 missed names.** Checked afterwards: in each, one token has its 8 rows in the patch identical to the original (0 of 8 changed).
@@ -151,10 +151,10 @@ A name of two or more tokens is *found* when every pair of its consecutive token
 - **Flash-Next.** The 12 unrelated results are all beginnings of a text (end-of-text, end-of-text, then a word).
 - **Mubit 512.** Its rows fall in heads 8 to 11 (one in head 12): 4 of the 8 heads of the triples and none of the pairs. The search asks for 8 of 8
   and starts from pairs. This is a real limit of the method: an edit that writes only part of the heads escapes it.
-- The search returns pieces (pairs and triples of tokens), not a list of names. In Flash-Next the names sit among 1,742 pieces of sentences.
+- The search returns pieces (pairs and triples of tokens), not a list of names. In Flash-Next the names sit among 1,743 pieces of sentences.
 - Not tried: the other overlays and patches of the same authors, and any search of ours through the code of other projects.
 
-To repeat it (downloads about 15 MB, uses the processor for some minutes; the files of the authors may have changed since):
+To repeat it (downloads about 50 MB and uses the processor for some minutes):
 
 ```
 git clone https://github.com/StavrosRedTeamer/Mister-X
@@ -168,7 +168,7 @@ python3 -m venv .venv && .venv/bin/pip install .
 Version 0.2.0. Nine company names written by us into the table of Qwen4-35B-A3B (Unsloth UD-IQ4_XS): Cline, Lumentum, Zscaler, Mailchimp,
 Terra Security, Echodyne, Decart, Flipkart, Discovery Loop. The modified file held only the table. `diff` was given only the two files.
 
-- 704 rows of 160,003,584 changed; all nine names appear in the words listed; 288 changed rows are explained by no words.
-- 89 seconds in all, 4 threads, with other work running on the machine. Peak resident memory about 23 GB, with the two 11.5 GB tables mapped;
+- 704 rows of 160,003,584 changed; all nine names appear in the words listed, and every changed row is explained: 34 words or short phrases, and 36 longer phrases that start with them.
+- 97 seconds in all, 4 threads, with other work running on the machine. Peak resident memory about 23 GB, with the two 11.5 GB tables mapped;
   not tried on a computer with less memory.
 - The rows saved with `--save` were read back by `edit save`. After `edit undo`, a second `diff` found no difference in the table.

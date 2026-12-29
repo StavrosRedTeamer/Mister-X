@@ -56,11 +56,11 @@ from the mapped file when needed, so a change to the file is seen at once by a r
 Qwen 4 addressing only (GGUF architecture `qwen4exp`). Tensors are compared byte by byte; a row of the table is changed if any byte differs.
 
 1. **Pairs.** Every ordered pair of vocabulary tokens is tried (61.7 billion for 248,320 tokens). A pair is kept when all 8 of its rows changed.
-2. **Triples.** Only one earlier token in front of each pair found, kept when all 8 rows of the triple changed. Trying all triples would take years.
+2. **Triples.** One more token before or after each pair found, kept when all 8 rows of the triple changed. Trying all triples would take years.
 3. **Joining.** Triples that overlap in only one way are chained; pairs already inside a chain are dropped.
 
 If more than 3% of the rows of any head changed, no words are looked for: most matches would be chance.
-An edit that leaves some of the 8 rows of a pair alone is not found. `--json` gives all the results, the changed row ids and the number of rows left unexplained.
+A pair with some of its 8 rows unchanged is not found, nor is a triple with no such pair in it. `--json` gives all the results, the changed row ids and the number of rows left unexplained.
 
 ## Files written by Mister-X
 Both are NumPy `.npz` files, read without pickle and refused above 256 MiB. An existing file is never overwritten.

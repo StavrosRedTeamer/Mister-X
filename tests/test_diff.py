@@ -258,3 +258,46 @@ def test_no_vocabulary_keeps_the_counts(original, detective, capsys, monkeypatch
     assert main(["diff", original, detective("m.gguf", [3])]) == 0
     out = capsys.readouterr().out
     assert "1 of" in out and "no vocabulary" in out
+
+
+def test_triple_whose_last_pair_did_not_change(original):
+    r = rows_of(original, (5, 9, 12))
+    ids = np.unique(np.concatenate([r[1, :8], r[2, 8:]]))  # "5 9", and "5 9 12" without "9 12"
+    found, explained = words(original, ids)
+    assert found == [(5, 9), (5, 9, 12)] and explained.tolist() == ids.tolist()
+
+
+def test_against_trying_everything():
+    from misterx.addressing import XorLayout, _next_prime
+
+    rng = np.random.default_rng(3)
+    sizes, seen, p = [], set(), 211
+    for _ in range(4):
+        p = _next_prime(p, seen)
+        seen.add(p)
+        sizes.append(p)
+    vocab, eos = 12, 11
+    layout = XorLayout([23703573157769, 20109073645365, 8052911324071], sizes, 2, eos, eos)
+    every = [(a, b, c) for a in range(vocab) for b in range(vocab) for c in range(vocab) if b != eos or a == eos]
+    for _ in range(40):
+        ids = set()
+        for _ in range(3):
+            seq = rng.integers(0, vocab, 3).tolist()
+            r = xor_rows(seq, layout)
+            ids |= set(r[1, :2].tolist()) | set(r[2, 2:].tolist())
+            if rng.random() < 0.5:
+                ids |= set(r[2, :2].tolist())
+        pairs = {(a, b) for a in range(vocab) for b in range(vocab) if set(xor_rows([a, b], layout)[1, :2].tolist()) <= ids}
+        triples = {t for t in every if set(xor_rows(list(t), layout)[2, 2:].tolist()) <= ids and (t[:2] in pairs or t[1:] in pairs)}
+        assert set(find_words(np.array(sorted(ids)), layout, vocab)[0]) == pairs | triples
+
+
+def test_longer_phrases_are_kept_apart(original, detective, capsys):
+    r = rows_of(original, (5, 9, 12))
+    modified = detective("m.gguf", np.unique(np.concatenate([r[1, :8], r[2, 8:]])))
+    assert main(["diff", original, modified]) == 0
+    out = capsys.readouterr().out
+    assert "  ' w5 w9'\n" in out and "Longer phrases that start with them: 1, for example ' w5 w9 w12'" in out and "not explained" not in out
+    assert main(["diff", original, modified, "--json"]) == 0
+    got = json.loads(capsys.readouterr().out)
+    assert [w["text"] for w in got["words"]] == [" w5 w9"] and [w["text"] for w in got["longer_phrases"]] == [" w5 w9 w12"]

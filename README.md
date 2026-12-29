@@ -22,13 +22,14 @@ Words that read the changed rows (experimental):
   ' acquire Cline'
   ' Echodyne'
   ...
-288 changed rows are not explained by any words: the search misses words that had only some of their rows changed.
+Longer phrases that start with them: 36, for example ' Cline,' (use --json to see all of them)
 Not in the second file, so not compared: 911 tensors.
 Metadata, tokenizer and chat template are not compared.
 ```
 
 Shortened. **We made this edit ourselves**: nine company names written into the table of Qwen4-35B-A3B.
 The tool was given only the two files, not the names.
+It is the easy case: our edit changed all the rows of each pair of tokens it touched, which is what the search needs.
 
 ## Install
 
@@ -57,18 +58,21 @@ misterx rows hf:Qwen/Qwen4-35B-A3B "The capital of France is"
 misterx diff original.gguf modified.gguf
 ```
 
-Both files are local GGUFs with the same quantization. The second may hold only the table (the file you give to llama.cpp with `--ple`).
+Both files are local GGUFs with the same quantization, for example from [unsloth](https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF). A model in several parts must be joined first,
+with `llama-gguf-split --merge first-file.gguf joined.gguf` (UD-IQ4_XS is a 32 GB download, and joining it needs 32 GB more).
+The second file may hold only the table (the file you give to llama.cpp with `--ple`). It took a minute and a half here, on a computer with 64 GB of RAM; not tried with less.
 
 - **Exact:** how many rows of the table changed, and which other tensors. Every tensor found in both files is compared byte by byte.
-- **Experimental:** the words. An address does not lead back to its words, so Mister-X tries every pair of tokens, then triples around the pairs found.
+- **Experimental:** the words. An address does not lead back to its words, so Mister-X tries every pair of tokens, then one more token before and after the pairs found.
   A word in the list reads changed rows. It does not prove that a fact about it was changed.
 
-We also ran the search on edits **made by other people**, with pass marks written down before running ([details](docs/results.md#finding-the-edited-names)):
+We also ran the word search on edits **made by other people**, starting from the changed row numbers their authors publish, not from two files.
+Pass marks for the first two were written down before running ([details](docs/results.md#finding-the-edited-names)):
 
 | Edit | Result |
 |---|---|
 | Qwen4, three patches by [davidmartin2077](https://github.com/davidmartin2077/qwen4-ple-knowledge-injection) | 26 of 31 names. **Below the pass mark of 28** |
-| Flash-Next, overlay by [engraft](https://github.com/fulvian/engraft-ngram) | 16 of 17 names, 12 unrelated results of 1,742 |
+| Flash-Next, overlay by [engraft](https://github.com/fulvian/engraft-ngram) | 16 of 17 names, among 1,743 pieces of text (12 unrelated) |
 | Qwen4, [Mubit 512](https://huggingface.co/MubitLabs/Mubit-Qwen4-35B-A3B-NGram-Memory-512) | **Nothing found**: it changes 4 of the 8 rows of each triple and none of the pairs |
 
 So **finding nothing does not mean that a model was not edited.** Metadata, tokenizer and chat template are not compared.
