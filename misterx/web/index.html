@@ -294,6 +294,7 @@ async function look() {
   fail("");
   $("elsewhere").hidden = true;
   $("look").disabled = true;
+  $("look").textContent = "Looking…";
   try {
     const {tokens} = await api("/api/rows", {text});
     if (ticket !== asked) return false;
@@ -307,7 +308,10 @@ async function look() {
     if (ticket === asked) fail(e.message);
     return false;
   } finally {
-    if (ticket === asked) $("look").disabled = false;
+    if (ticket === asked) {
+      $("look").disabled = false;
+      $("look").textContent = "Look inside";
+    }
   }
 }
 

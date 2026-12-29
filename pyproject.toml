@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "misterx"
-version = "0.1.0"
-description = "Look inside the n-gram memory table of an LLM, and turn parts of it off"
+version = "0.2.0"
+description = "Look inside the n-gram memory table of an LLM: which rows a sentence reads, and what changed in a modified model"
 readme = "README.md"
 license = "MIT"
 requires-python = ">=3.11"
@@ -29,3 +29,6 @@ include = ["misterx", "misterx.*"]
 
 [tool.setuptools.package-data]
 misterx = ["web/*.html"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

@@ -30,7 +30,7 @@ Four sentences, largest change of any listed probability:
 | Condition | Change |
 |---|---|
 | Same request twice | 0.00000 |
-| Rows of the sentence at zero | 0.33 to 0.88 |
+| Rows of the sentence at zero | always changed; sizes in the tables below |
 | Rows put back | 0.00000 |
 | As many rows the sentence does **not** read at zero | 0.00000 |
 | Rows at zero, server restarted instead of left running (2 sentences) | 0.00000 |
@@ -92,18 +92,18 @@ Chosen and written down before running. *Off*: rows at zero. *Swapped*: rows of 
 Later the same day, with the question form, for example "Q: What is the capital of France?\nA: The capital is". Same model and options.
 Right answer: probability with the table as it is, and with every row the question reads at zero.
 
-| Fact | Normal | Off | First answer when off |
-|---|---|---|---|
-| Capital of France | 0.937 | 0.850 | `Paris` |
-| Capital of Italy | 0.981 | 0.753 | `Rome` |
-| Capital of Germany | 0.956 | 0.912 | `Berlin` |
-| Capital of Russia | 0.962 | 0.687 | `Moscow` |
-| Capital of Austria | 0.954 | 0.539 | `Vienna` |
-| Language of Brazil | 0.941 | 0.175 | `Brazilian` |
-| Language of Mexico | 0.929 | 0.018 | `N` |
-| Language of Russia | 0.899 | 0.789 | `Russian` |
-| Symbol of gold | 0.724 | 0.297 | `the` |
-| Symbol of iron | 0.823 | 0.580 | `Fe` |
+| Fact | Right answer | Normal | Off | First answer when off |
+|---|---|---|---|---|
+| Capital of France | `Paris` | 0.937 | 0.850 | `Paris` |
+| Capital of Italy | `Rome` | 0.981 | 0.753 | `Rome` |
+| Capital of Germany | `Berlin` | 0.956 | 0.912 | `Berlin` |
+| Capital of Russia | `Moscow` | 0.962 | 0.687 | `Moscow` |
+| Capital of Austria | `Vienna` | 0.954 | 0.539 | `Vienna` |
+| Language of Brazil | `Portuguese` | 0.941 | 0.175 | `Brazilian` |
+| Language of Mexico | `Spanish` | 0.929 | 0.018 | `N` |
+| Language of Russia | `Russian` | 0.899 | 0.789 | `Russian` |
+| Symbol of gold | `Au` | 0.724 | 0.297 | `the` |
+| Symbol of iron | `Fe` | 0.823 | 0.580 | `Fe` |
 
 7 right answers out of 10 stay first. In the same session "The capital of France is" gave again `important` 0.719, with "Paris" out of the list.
 This check was added after seeing other results, not planned before.
